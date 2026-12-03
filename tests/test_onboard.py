@@ -1,6 +1,8 @@
 from types import SimpleNamespace as NS
 
-from hf_onboard.onboard import count_params, endpoint_name, model_name
+import pytest
+
+from hf_onboard.onboard import endpoint_name, model_name, resolve_task, weight_bytes
 
 
 def test_model_name_defaults_to_sanitised_repo_id():
@@ -15,10 +17,15 @@ def test_explicit_names():
     assert endpoint_name({**spec, "endpoint_name": "custom"}) == "custom"
 
 
-def test_count_params_prefers_safetensors_metadata():
-    assert count_params(NS(safetensors=NS(total=123), siblings=[])) == 123
+def test_weight_bytes_uses_dtype_size():
+    params = [NS(numel=lambda: 1000, element_size=lambda: 2), NS(numel=lambda: 10, element_size=lambda: 4)]
+    assert weight_bytes(NS(parameters=lambda: params)) == 2040
 
 
-def test_count_params_falls_back_to_weight_bytes():
-    files = [NS(rfilename="pytorch_model.bin", size=2000), NS(rfilename="README.md", size=999)]
-    assert count_params(NS(safetensors=None, siblings=files)) == 1000
+def test_resolve_task_accepts_supported():
+    assert resolve_task({"hf_repo_id": "a/b", "task": "llm/v1/chat"}) == "llm/v1/chat"
+
+
+def test_resolve_task_rejects_unsupported_up_front():
+    with pytest.raises(ValueError, match="unsupported task 'image-classification'"):
+        resolve_task({"hf_repo_id": "a/b", "task": "image-classification"})

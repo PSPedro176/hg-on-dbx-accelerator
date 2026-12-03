@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.10"
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "databricks-sdk"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
@@ -15,3 +15,4 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B"]
+per-file-ignores = { "src/onboard_models.py" = ["F821", "E402"] }  # notebook globals (dbutils)

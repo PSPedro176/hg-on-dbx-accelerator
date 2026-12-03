@@ -16,8 +16,8 @@ variables:
     description: >-
       JSON list of models to onboard. Each item: {"hf_repo_id": "...", optional "name", "task",
       "workload_type", "workload_size", "provisioned_throughput", "scale_to_zero"}.
-      (A JSON string rather than a complex variable: DAB cannot interpolate complex values into
-      job parameters.)
+      A JSON string, not a complex variable: DAB can't interpolate complex values into job parameters.
+      Set it with BUNDLE_VAR_models='[...]' (`--var` CSV-parses the value and breaks on JSON).
     default: >-
       [{"hf_repo_id": "sshleifer/tiny-gpt2", "name": "tiny_gpt2"}]
   accelerator:
