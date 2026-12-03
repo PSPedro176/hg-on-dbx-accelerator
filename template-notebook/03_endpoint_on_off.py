@@ -22,7 +22,9 @@
 # COMMAND ----------
 
 dbutils.widgets.text("endpoint_name", "nemotron-3-5-parse", "Endpoint name")
+dbutils.widgets.dropdown("action", "status", ["status", "turn_off", "turn_on"], "Action")
 ENDPOINT_NAME = dbutils.widgets.get("endpoint_name").strip()
+ACTION = dbutils.widgets.get("action")
 
 # COMMAND ----------
 
@@ -64,12 +66,11 @@ def turn_on(wait=True):
     return _wait(lambda s: s.get("ready") == "READY" and s.get("config_update") == "NOT_UPDATING") if wait else status()
 
 
-status()
+if ACTION == "turn_off":
+    final_state = turn_off()
+elif ACTION == "turn_on":
+    final_state = turn_on()
+else:
+    final_state = status()
 
-# COMMAND ----------
-
-# turn_off()
-
-# COMMAND ----------
-
-# turn_on()
+print(final_state)
