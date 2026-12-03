@@ -1,0 +1,44 @@
+# Hugging Face -> Unity Catalog -> Model Serving accelerator (see README.md for deploy order).
+bundle:
+  name: hf_models
+
+python:
+  venv_path: .venv
+  resources:
+    - "resources:load_resources"   # resources/__init__.py: models + endpoints + job, generated from var.models
+
+variables:
+  catalog:
+    description: Unity Catalog catalog that holds the registered models.
+    default: perdomo_demos_catalog
+  schema:
+    description: Unity Catalog schema that holds the registered models.
+    default: oss_models
+  hf_secret_scope:
+    description: Optional Databricks secret scope with a Hugging Face token (needed only for gated/private models).
+    default: ""
+  hf_secret_key:
+    description: Key inside hf_secret_scope holding the HF token.
+    default: hf_token
+  models:
+    description: >-
+      List of Hugging Face models to import. Fields (see README):
+      repo, name, task, mlflow_task, revision, workload_type, workload_size,
+      scale_to_zero, version. Endpoint is created only when `version` is set.
+    type: complex
+    default:
+      - repo: Qwen/Qwen2.5-0.5B-Instruct
+        name: qwen25_05b_instruct
+        task: text-generation
+        mlflow_task: llm/v1/chat
+        revision: ""            # optional: pin a commit/tag
+        workload_type: GPU_SMALL   # 1xT4 16GB (see sizing guide)
+        workload_size: Small
+        scale_to_zero: true
+        version: ""             # fill AFTER the import job ran (step 3 in README)
+
+targets:
+  dev:
+    default: true
+    # No `mode: development` on purpose: it would prefix UC model names with dev_<user>_
+    # and break the model names the job logs to. No host/profile: pass --profile on the CLI.
