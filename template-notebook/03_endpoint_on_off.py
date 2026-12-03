@@ -40,19 +40,22 @@ def status() -> dict:
 
 def _wait(predicate, timeout_min=45):
     deadline = time.time() + timeout_min * 60
-    while not predicate(s := status()):
-        if s.get("config_update") == "UPDATE_FAILED":
+    while True:
+        s = status()
+        if s.get("config_update") == "UPDATE_FAILED":  # check failure before success
             raise RuntimeError(f"Update failed: {s}")
+        if predicate(s):
+            return s
         if time.time() > deadline:
             raise TimeoutError(f"Timed out; last state: {s}")
         time.sleep(20)
-    return s
 
 
 def turn_off(wait=True):
     """Stop the endpoint: shuts down its GPU compute (no GPU spend); queries return 400 until turn_on()."""
     w.api_client.do("POST", f"{API}/config:stop")
-    return _wait(lambda s: s.get("ready") != "READY" and s.get("config_update") != "IN_PROGRESS") if wait else status()
+    # Done = not READY and no update in flight. _wait raises on UPDATE_FAILED first.
+    return _wait(lambda s: s.get("ready") != "READY" and s.get("config_update") == "NOT_UPDATING") if wait else status()
 
 
 def turn_on(wait=True):

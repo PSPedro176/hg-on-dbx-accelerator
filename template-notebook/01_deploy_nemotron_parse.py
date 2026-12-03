@@ -18,9 +18,9 @@
 # MAGIC | **vLLM entrypoint + placeholder `ChatModel`** (custom LLM serving, `task=llm/v1/chat`) instead of the `transformers` flavor or a custom pyfunc `predict()` | The model is a **document-parsing VLM** (C-RADIOv4 vision encoder + 10-layer mBART decoder, `image-text-to-text`, `trust_remote_code`). It is not a `pipeline()`-compatible text LLM, so the `transformers` flavor doesn't fit. vLLM is a supported runtime on the model card, batches requests and exposes an OpenAI API, and `llm/v1/chat` covers vision-language models. |
 # MAGIC | **Standard v6** (not AI v6) | The model needs `transformers>=5.14.1,<5.20` and vLLM `0.26` (from the model's own Dockerfile). Standard v6 lets us pin those versions. |
 # MAGIC | **Install the model repo as a package** (`pip install --no-deps ./parse35`) | This registers the repo's `vllm_tied_patch` vLLM plugin (entry point `vllm.general_plugins`), which the model ships for vLLM 0.26. `env_pack` then packages it with the model. |
-# MAGIC | **`GPU_MEDIUM` (1x A10G, 24 GB)** on AWS / `GPU_LARGE` (A100) on Azure | At 0.631B params the model is ≈1.3 GB in BF16. T4 (`GPU_SMALL`) has no BF16 support, so A10G is the smallest GPU that fits. H100 is more than it needs and can't scale to zero. |
+# MAGIC | **`GPU_MEDIUM` (1x A10G, 24 GB)** on AWS / `GPU_LARGE` (A100) on Azure. ⚠️ *Unverified sizing assumption, not yet run on Databricks.* | At 0.631B params the weights are ≈1.3 GB in BF16, and vLLM KV cache plus vision activations should fit in 24 GB. T4 (`GPU_SMALL`) lacks BF16, so A10G is the *expected* smallest suitable GPU. Confirm with `stage=verify` on an A10 before deploying. H100 is more than it needs and can't scale to zero. |
 # MAGIC | No `--attention-config '{"flash_attn_version":3}'`, no DFlash2 speculator | FA3 only runs on Hopper GPUs, and we serve on A10G. DFlash2 is documented for vLLM builds with *native* Parse support, not for the plugin environment, so it's left out for simplicity. |
-# MAGIC | Default prompt `</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>`, `temperature=0`, `top_k=1`, `repetition_penalty=1.1`, `skip_special_tokens=false` | These come from the model card. `skip_special_tokens=false` keeps the class/bbox tokens that postprocessing needs. Inputs are **RGB page images**, so render PDFs to PNG first. |
+# MAGIC | Default prompt `</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>`, `temperature=0`, `top_k=1`, `repetition_penalty=1.1`, `skip_special_tokens=false` | These come from the model card. `skip_special_tokens=false` keeps the class/bbox tokens that postprocessing needs. Inputs are **RGB page images**, so render PDFs to PNG first. Sampling defaults are baked into the server with `--override-generation-config` because SQL `ai_query` can't pass `modelParameters` to custom endpoints. `skip_special_tokens` can only be sent per request. |
 # MAGIC
 # MAGIC > ⚠️ **Cost warning:** this notebook creates a **GPU** endpoint. You pay per GPU-instance hour whenever it has replicas running.
 # MAGIC > The `scale_to_zero` widget defaults to `true`: an idle endpoint stops its replicas, the next request waits minutes
@@ -104,6 +104,8 @@ def vllm_command(port):
         "--no-enable-prefix-caching",
         "--limit-mm-per-prompt '{\"image\":1}'",
         f"--chat-template {MODEL_DIR}/chat_template.jinja",
+        # Server-side sampling defaults (model card), used when a request (e.g. SQL ai_query) doesn't set them.
+        "--override-generation-config '{\"temperature\":0,\"top_k\":1,\"repetition_penalty\":1.1,\"max_new_tokens\":8744}'",
     ])
 
 

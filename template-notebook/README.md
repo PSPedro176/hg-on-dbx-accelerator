@@ -16,7 +16,7 @@ These notebooks deploy [`nvidia/Nemotron-3.5-Parse`](https://huggingface.co/nvid
 - MLflow ≥ 3.12 and databricks-sdk ≥ 0.102 (`01` installs both). You have to log the model from a GPU AI Runtime notebook, because a CPU log packs CPU wheels.
 
 ## Cost caveats
-- The endpoint runs on a **GPU** (`GPU_MEDIUM`, 1x A10G on AWS; `GPU_LARGE`, A100 on Azure) and bills per instance-hour while replicas run.
+- The endpoint runs on a **GPU** (`GPU_MEDIUM`, 1x A10G on AWS; `GPU_LARGE`, A100 on Azure) and bills per instance-hour while replicas run. A10G is an unverified sizing assumption until the notebook has run on Databricks.
 - `01` defaults to `scale_to_zero=true`. Idle replicas stop, but any request wakes them and billing resumes. Cold starts take minutes and capacity isn't guaranteed. H100 (`GPU_XLARGE`) can't scale to zero.
 - For a real off switch, run `turn_off()` in `03`. A stopped endpoint costs no GPU spend and keeps its config, permissions and URL. Delete the endpoint when you no longer need it.
 - The Serverless GPU notebook in `01` also bills while attached, so detach it when you're done.

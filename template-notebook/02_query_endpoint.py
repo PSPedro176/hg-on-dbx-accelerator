@@ -14,7 +14,13 @@
 
 # COMMAND ----------
 
-# MAGIC %pip install -q pymupdf
+# MAGIC %md
+# MAGIC `pymupdf` renders the sample page. `huggingface-hub`, `Pillow`, `numpy`, `beautifulsoup4` and `httpx` are only needed for the optional
+# MAGIC postprocessing cell at the end; the model card lists them as the helpers' dependencies.
+
+# COMMAND ----------
+
+# MAGIC %pip install -q pymupdf "huggingface-hub>=1.24.0,<2" "Pillow>=12.2.0,<13" numpy beautifulsoup4==4.13.3 httpx
 # MAGIC %restart_python
 
 # COMMAND ----------
@@ -54,7 +60,12 @@ with open(f"{VOLUME_DIR}/sample_page.png", "wb") as f:
 # MAGIC %md
 # MAGIC ## (a) SQL `ai_query`
 # MAGIC **Option 1: `files => content`.** This is the documented multimodal form: the PNG bytes come from `read_files(... binaryFile)`
-# MAGIC and the request string is the task prompt. `failOnError => false` returns `{result, errorMessage}` instead of failing the query.
+# MAGIC and the request string is the task prompt. `failOnError => false` returns `STRUCT<response, errorMessage>` instead of failing
+# MAGIC the query. `response` is NULL when the endpoint returns an error, and `errorMessage` is NULL when the call succeeds.
+# MAGIC `modelParameters` is not passed here because it only applies to Foundation Model and external endpoints, not custom ones.
+# MAGIC Sampling defaults (`temperature=0`, `top_k=1`, `repetition_penalty=1.1`, `max_tokens=8744`) are baked into the server
+# MAGIC with `--override-generation-config` in `01`. `skip_special_tokens` can't be set server-side, so a bare prompt may return
+# MAGIC text without class/bbox tokens. Use option 2 or REST when you need them.
 
 # COMMAND ----------
 
@@ -63,8 +74,9 @@ with open(f"{VOLUME_DIR}/sample_page.png", "wb") as f:
 # MAGIC        ai_query(:endpoint_name,
 # MAGIC                 '</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>',
 # MAGIC                 files => content,
-# MAGIC                 modelParameters => named_struct('max_tokens', 8744, 'temperature', 0.0),
-# MAGIC                 failOnError => false) AS parsed
+# MAGIC                 failOnError => false) AS out
+# MAGIC -- out.response holds the parsed reply and out.errorMessage holds any endpoint error.
+# MAGIC -- If 'files' is unsupported for custom endpoints in your workspace, use option 2.
 # MAGIC FROM read_files(:page_path, format => 'binaryFile')
 
 # COMMAND ----------
@@ -88,11 +100,11 @@ SELECT path,
       'temperature', 0.0, 'max_tokens', 8744, 'top_k', 1, 'repetition_penalty', 1.1, 'skip_special_tokens', false),
     returnType => 'STRUCT<choices: ARRAY<STRUCT<message: STRUCT<content: STRING>>>>',
     failOnError => false
-  ) AS response
+  ) AS out
 FROM read_files(:path, format => 'binaryFile')
 """
 df = spark.sql(query, args={"endpoint": ENDPOINT_NAME, "prompt": TASK_PROMPT, "path": dbutils.widgets.get("page_path")})
-display(df.selectExpr("path", "response.result.choices[0].message.content AS parsed", "response.errorMessage"))
+display(df.selectExpr("path", "out.response.choices[0].message.content AS parsed", "out.errorMessage"))
 
 # COMMAND ----------
 
@@ -137,15 +149,15 @@ print(out["choices"][0]["message"]["content"][:1000])
 
 # MAGIC %md
 # MAGIC ### Optional: postprocess the raw output into Markdown and blocks
-# MAGIC This uses the helpers shipped in the model repo (`nemotron_parse.postprocess_document`). It downloads only the helper source.
+# MAGIC This uses the helpers shipped in the model repo (`nemotron_parse.postprocess_document`) and downloads only the helper source.
+# MAGIC It needs the packages from the `%pip` cell at the top and outbound access to `huggingface.co`.
 
 # COMMAND ----------
 
-import io, subprocess, sys
+import io, sys
 from PIL import Image
 from huggingface_hub import snapshot_download
 
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "beautifulsoup4==4.13.3"], check=True)
 helpers = snapshot_download("nvidia/Nemotron-3.5-Parse", local_dir="/tmp/parse35_helpers",
                             allow_patterns=["postprocessing.py", "latex2html.py", "nemotron_parse/**"])
 sys.path.insert(0, helpers)
