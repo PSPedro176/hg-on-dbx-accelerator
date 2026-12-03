@@ -12,12 +12,17 @@ dbutils.library.restartPython()
 
 # COMMAND ----------
 
+import os
 import sys
 
+# Import hf_onboard from this notebook's own (bundle-deployed) folder, taken from the trusted
+# notebook context rather than a caller-supplied parameter.
+nb_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
+sys.path.insert(0, os.path.dirname(nb_path if nb_path.startswith("/Workspace") else "/Workspace" + nb_path))
+
 PARAMS = ("models", "catalog", "schema", "hf_token_secret")
-for p in (*PARAMS, "src_path"):
+for p in PARAMS:
     dbutils.widgets.text(p, "")
-sys.path.insert(0, dbutils.widgets.get("src_path"))  # bundle's synced src/, absolute
 
 from hf_onboard.job import run
 
