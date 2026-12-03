@@ -1,0 +1,36 @@
+# Hugging Face -> Unity Catalog -> Model Serving accelerator.
+bundle:
+  name: hg-on-dbx-accelerator
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: UC catalog that receives the registered models.
+    default: perdomo_demos_workspace_catalog
+  schema:
+    description: UC schema that receives the registered models.
+    default: sandbox
+  models:
+    description: >-
+      JSON list of models to onboard. Each item: {"hf_repo_id": "...", optional "name", "task",
+      "workload_type", "workload_size", "provisioned_throughput", "scale_to_zero"}.
+      (A JSON string rather than a complex variable: DAB cannot interpolate complex values into
+      job parameters.)
+    default: >-
+      [{"hf_repo_id": "sshleifer/tiny-gpt2", "name": "tiny_gpt2"}]
+  accelerator:
+    description: AI Runtime (serverless GPU) accelerator for the onboarding job. Medium = GPU_1xH100.
+    default: GPU_1xH100
+  hf_token_secret:
+    description: Optional "<scope>/<key>" of a Databricks secret holding a Hugging Face token (gated models).
+    default: ""
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      profile: perdomo-demos
+      host: https://fevm-perdomo-demos-workspace.cloud.databricks.com

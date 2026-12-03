@@ -1,0 +1,34 @@
+resources:
+  jobs:
+    onboard_models:
+      name: hf-onboard-models
+      parameters:
+        - name: models
+          default: ${var.models}
+      tasks:
+        - task_key: register_and_serve
+          # AI Runtime (serverless GPU): GPU selected per task, AI base environment for the libs.
+          # https://docs.databricks.com/aws/en/machine-learning/ai-runtime/develop-workloads/environment
+          environment_key: ai
+          compute:
+            hardware_accelerator: ${var.accelerator}
+          spark_python_task:
+            python_file: ../src/onboard_models.py
+            parameters:
+              - --models
+              - "{{job.parameters.models}}"
+              - --catalog
+              - ${var.catalog}
+              - --schema
+              - ${var.schema}
+              - --hf-token-secret
+              - ${var.hf_token_secret}
+          timeout_seconds: 14400
+      environments:
+        - environment_key: ai
+          spec:
+            base_environment: databricks_ai_v6
+            dependencies:
+              - mlflow>=3.1
+              - databricks-sdk>=0.50
+              - huggingface_hub
