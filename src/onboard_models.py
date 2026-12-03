@@ -12,9 +12,13 @@ dbutils.library.restartPython()
 
 # COMMAND ----------
 
-from hf_onboard.job import run
+import sys
 
 PARAMS = ("models", "catalog", "schema", "hf_token_secret")
-for p in PARAMS:
+for p in (*PARAMS, "src_path"):
     dbutils.widgets.text(p, "")
+sys.path.insert(0, dbutils.widgets.get("src_path"))  # bundle's synced src/, absolute
+
+from hf_onboard.job import run
+
 run(**{p: dbutils.widgets.get(p) for p in PARAMS})

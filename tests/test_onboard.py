@@ -26,6 +26,7 @@ def test_resolve_task_accepts_supported():
     assert resolve_task({"hf_repo_id": "a/b", "task": "llm/v1/chat"}) == "llm/v1/chat"
 
 
-def test_resolve_task_rejects_unsupported_up_front():
-    with pytest.raises(ValueError, match="unsupported task 'image-classification'"):
-        resolve_task({"hf_repo_id": "a/b", "task": "image-classification"})
+@pytest.mark.parametrize("task", ["image-classification", "summarization", "text2text-generation"])
+def test_resolve_task_rejects_unsupported_up_front(task):
+    with pytest.raises(ValueError, match=f"unsupported task '{task}'"):
+        resolve_task({"hf_repo_id": "a/b", "task": task})

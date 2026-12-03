@@ -7,6 +7,7 @@ resources:
         - {name: catalog, default: "${var.catalog}"}
         - {name: schema, default: "${var.schema}"}
         - {name: hf_token_secret, default: "${var.hf_token_secret}"}
+        - {name: src_path, default: "${workspace.file_path}/src"}
       tasks:
         - task_key: register_and_serve
           # AI Runtime (serverless GPU) notebook job: GPU via compute.hardware_accelerator plus the

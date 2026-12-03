@@ -14,15 +14,11 @@ from databricks.sdk.service.serving import (
     ServingModelWorkloadType,
 )
 
-from hf_onboard.sizing import MULTI_GPU
-
 TIMEOUT = timedelta(hours=1)
 
 # Supported tasks -> input example (lets MLflow infer the signature UC requires).
 INPUT_EXAMPLES = {
     "text-generation": "Hello, my name is",
-    "text2text-generation": "translate English to German: Hello",
-    "summarization": "Databricks is a data and AI company founded by the creators of Apache Spark.",
     "text-classification": "I love this product!",
     "feature-extraction": "Hello world",
     "llm/v1/chat": {"messages": [{"role": "user", "content": "Hello!"}]},
@@ -75,8 +71,6 @@ def register(spec, task, uc_model, hf_token=None):
             name="model",
             task=task if llm_task else None,
             input_example=INPUT_EXAMPLES[task],
-            # Shard across GPUs only when a multi-GPU serving type was requested explicitly.
-            model_config={"device_map": "auto"} if spec.get("workload_type") in MULTI_GPU else None,
             registered_model_name=uc_model,
         )
     if info.signature is None:
@@ -105,7 +99,13 @@ def deploy(w, endpoint, uc_model, version, compute):
     else:
         fields = dict(compute)
         if "workload_type" in fields:
-            fields["workload_type"] = ServingModelWorkloadType(fields["workload_type"])
+            try:
+                fields["workload_type"] = ServingModelWorkloadType(fields["workload_type"])
+            except ValueError:
+                supported = [t.value for t in ServingModelWorkloadType]
+                raise ValueError(
+                    f"unsupported workload_type {fields['workload_type']!r}; use one of {supported}"
+                ) from None
         entity = ServedEntityInput(entity_name=uc_model, entity_version=version, **fields)
         create = partial(
             api.create_and_wait,

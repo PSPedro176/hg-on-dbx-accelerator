@@ -34,7 +34,7 @@ The `dev` target uses CLI profile `perdomo-demos`
 |---|---|
 | `name` | UC model name (default: sanitised repo id, `org/My-Model` -> `org_my_model`) |
 | `endpoint_name` | serving endpoint name (default: `name` with `_` -> `-`) |
-| `task` | one of `text-generation`, `text2text-generation`, `summarization`, `text-classification`, `feature-extraction`, `llm/v1/chat`, `llm/v1/completions` (default: the repo's `pipeline_tag`; anything else is rejected before download, because UC needs a signature and each task has an input example) |
+| `task` | one of `text-generation`, `text-classification`, `feature-extraction`, `llm/v1/chat`, `llm/v1/completions` (default: the repo's `pipeline_tag`; anything else is rejected before download, because UC needs a signature and each task has an input example; Transformers 5.x in `databricks_ai_v6` has no `text2text-generation`/`summarization` pipelines) |
 | `workload_type`, `workload_size` | setting either one forces ordinary (non-PT) serving; `workload_type` is required for multi-GPU |
 | `provisioned_throughput` | `false` to skip provisioned throughput even if the model is eligible |
 | `scale_to_zero` | default `true` |
@@ -82,7 +82,9 @@ because MLflow serving loads the model on one device:
 | <= 1 GB | `CPU` | CPU |
 | <= 10 GB | `GPU_SMALL` | 1x T4, 16 GB |
 | <= 16 GB | `GPU_MEDIUM` | 1x A10G, 24 GB |
-| larger | error: set `workload_type` (e.g. `MULTIGPU_MEDIUM`), which also logs the model with `device_map="auto"` | |
+| larger | error: set `workload_type` (`MULTIGPU_MEDIUM` or `GPU_XLARGE_8`); the endpoint then gets `MLFLOW_HUGGINGFACE_USE_DEVICE_MAP=true` and `MLFLOW_HUGGINGFACE_DEVICE_MAP_STRATEGY=auto` so the model shards across GPUs | |
+
+`workload_type` must be a value the Databricks SDK knows (`GPU_MEDIUM_8` is rejected).
 
 If `get-model-optimization-info` reports the registered version as optimizable (supported LLM families),
 the endpoint uses **provisioned throughput** instead:

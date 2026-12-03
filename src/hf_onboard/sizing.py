@@ -1,8 +1,9 @@
 """Pick a Model Serving compute config from a model's size.
 
 Auto-selection only uses single-GPU (or CPU) tiers: MLflow serving loads the model on one device,
-so multi-GPU types must be requested explicitly via `workload_type` (the model is then logged with
-device_map="auto" so it shards). Weights must fit in ~2/3 of memory, leaving room for activations.
+so multi-GPU types must be requested explicitly via `workload_type`; those endpoints get the MLflow
+env vars that shard the model across GPUs (device_map="auto").
+Weights must fit in ~2/3 of memory, leaving room for activations.
 """
 
 GB = 1024**3
@@ -13,7 +14,14 @@ TIERS = [
     (10 * GB, "GPU_SMALL"),  # 1x T4, 16 GB
     (16 * GB, "GPU_MEDIUM"),  # 1x A10G, 24 GB
 ]
-MULTI_GPU = {"MULTIGPU_MEDIUM", "GPU_MEDIUM_8", "GPU_XLARGE_8"}
+MULTI_GPU = {"MULTIGPU_MEDIUM", "GPU_XLARGE_8"}
+SHARDING_ENV = {"MLFLOW_HUGGINGFACE_USE_DEVICE_MAP": "true", "MLFLOW_HUGGINGFACE_DEVICE_MAP_STRATEGY": "auto"}
+
+
+def wants_pt(overrides):
+    """False when the spec opts out of provisioned throughput or forces a workload."""
+    o = overrides or {}
+    return o.get("provisioned_throughput", True) and not ("workload_type" in o or "workload_size" in o)
 
 
 def serving_config(weight_bytes, pt=None, overrides=None):
@@ -26,9 +34,8 @@ def serving_config(weight_bytes, pt=None, overrides=None):
     """
     o = overrides or {}
     scale_to_zero = o.get("scale_to_zero", True)
-    explicit = "workload_type" in o or "workload_size" in o
 
-    if pt and not explicit and o.get("provisioned_throughput", True):
+    if pt and wants_pt(o):
         if pt.get("model_unit_chunk_size"):
             return {"provisioned_model_units": pt["model_unit_chunk_size"]}
         if pt.get("throughput_chunk_size"):
@@ -49,8 +56,11 @@ def serving_config(weight_bytes, pt=None, overrides=None):
                 f"{weight_bytes / GB:.1f} GB of weights does not fit a single serving GPU; "
                 "set workload_type (e.g. MULTIGPU_MEDIUM) explicitly"
             )
-    return {
+    cfg = {
         "workload_type": workload_type,
         "workload_size": o.get("workload_size", "Small"),
         "scale_to_zero_enabled": scale_to_zero,
     }
+    if workload_type in MULTI_GPU:
+        cfg["environment_vars"] = SHARDING_ENV
+    return cfg

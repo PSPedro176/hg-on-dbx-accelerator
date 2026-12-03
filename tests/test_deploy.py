@@ -52,3 +52,18 @@ def test_wrong_version_or_not_ready_fails():
     w.serving_endpoints.create_and_wait.return_value = endpoint("1", EndpointStateReady.NOT_READY)
     with pytest.raises(RuntimeError, match="not serving version 1"):
         deploy(w, "ep", "c.s.m", "1", CPU)
+
+
+def test_multi_gpu_env_vars_reach_served_entity():
+    w = client(NotFound("nope"))
+    env = {"MLFLOW_HUGGINGFACE_USE_DEVICE_MAP": "true", "MLFLOW_HUGGINGFACE_DEVICE_MAP_STRATEGY": "auto"}
+    deploy(
+        w, "ep", "c.s.m", "1", {"workload_type": "MULTIGPU_MEDIUM", "workload_size": "Small", "environment_vars": env}
+    )
+    entity = w.serving_endpoints.create_and_wait.call_args.kwargs["config"].served_entities[0]
+    assert entity.as_dict()["environment_vars"] == env
+
+
+def test_workload_type_unknown_to_sdk_is_rejected():
+    with pytest.raises(ValueError, match="unsupported workload_type 'GPU_MEDIUM_8'"):
+        deploy(client(NotFound("nope")), "ep", "c.s.m", "1", {"workload_type": "GPU_MEDIUM_8"})

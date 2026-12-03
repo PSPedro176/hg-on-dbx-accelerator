@@ -6,7 +6,7 @@ import os
 from databricks.sdk import WorkspaceClient
 
 from hf_onboard.onboard import deploy, endpoint_name, model_name, pt_info, register, resolve_task
-from hf_onboard.sizing import GB, serving_config
+from hf_onboard.sizing import GB, serving_config, wants_pt
 
 
 def run(models, catalog, schema, hf_token_secret=""):
@@ -23,7 +23,8 @@ def run(models, catalog, schema, hf_token_secret=""):
         try:
             task = resolve_task(spec, token)
             version, size = register(spec, task, uc_model, token)
-            compute = serving_config(size, pt_info(w, uc_model, version), spec)
+            pt = pt_info(w, uc_model, version) if wants_pt(spec) else None
+            compute = serving_config(size, pt, spec)
             print(f"  task {task}, {size / GB:.2f} GB weights, version {version}, deploying {endpoint}: {compute}")
             print(f"  endpoint {endpoint} {deploy(w, endpoint, uc_model, version, compute)} and READY")
         except Exception as e:
