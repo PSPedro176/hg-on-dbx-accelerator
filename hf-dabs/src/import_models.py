@@ -3,7 +3,7 @@
 # (Registration + serving endpoints are declared in the bundle; this only logs model VERSIONS.)
 
 # COMMAND ----------
-# MAGIC %pip install -q -U mlflow transformers accelerate
+# MAGIC %pip install -q mlflow==3.12.0 transformers==4.57.6 accelerate==1.13.0  # versions of serverless env v6; adjust if databricks_ai_v6 differs
 
 # COMMAND ----------
 dbutils.library.restartPython()  # noqa: F821

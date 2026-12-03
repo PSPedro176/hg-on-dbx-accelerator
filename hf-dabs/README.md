@@ -41,7 +41,7 @@ Edit `variables.models.default` in `databricks.yml` (or override with a target /
 
 `workload_size`: `Small` = 4 concurrent requests per replica (GPU replicas = concurrency / 4); use `Medium`/`Large` for more.
 `scale_to_zero: true` stops billing after 30 min idle (first request then has a cold start, minutes for big models).
-The SDK enum also lists `GPU_LARGE`/`GPU_XLARGE*`, but they are not in the AWS docs table — not used here.
+`GPU_LARGE` (1×L40 48 GB) is also valid but Beta and limited to some AWS regions (see docs); `GPU_XLARGE*` are not in the AWS docs table — not used here.
 Table source: docs.databricks.com/aws/en/machine-learning/model-serving/create-manage-serving-endpoints.
 
 ## Why the deploy has two passes (chicken-and-egg)
