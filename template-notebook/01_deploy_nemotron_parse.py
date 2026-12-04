@@ -8,7 +8,7 @@
 # MAGIC ([docs](https://docs.databricks.com/aws/en/machine-learning/model-serving/serve-custom-llms#starter-notebooks)).
 # MAGIC
 # MAGIC **Steps:** check env → install pinned vLLM stack → download weights → run vLLM locally and parse a test page →
-# MAGIC log + register to Unity Catalog → create/update the endpoint → query it.
+# MAGIC log + register to Unity Catalog → request the endpoint create/update (no waiting).
 # MAGIC
 # MAGIC **Compute:** Serverless GPU (AI Runtime) with an **A10**, environment **Standard v6**.
 # MAGIC
@@ -18,9 +18,9 @@
 # MAGIC | **vLLM entrypoint + placeholder `ChatModel`** (custom LLM serving, `task=llm/v1/chat`) instead of the `transformers` flavor or a custom pyfunc `predict()` | The model is a **document-parsing VLM** (C-RADIOv4 vision encoder + 10-layer mBART decoder, `image-text-to-text`, `trust_remote_code`). It is not a `pipeline()`-compatible text LLM, so the `transformers` flavor doesn't fit. vLLM is a supported runtime on the model card, batches requests and exposes an OpenAI API, and `llm/v1/chat` covers vision-language models. |
 # MAGIC | **Standard v6** (not AI v6) | The model needs `transformers>=5.14.1,<5.20` and vLLM `0.26` (from the model's own Dockerfile). Standard v6 lets us pin those versions. |
 # MAGIC | **Install the model repo as a package** (`pip install --no-deps ./parse35`) | This registers the repo's `vllm_tied_patch` vLLM plugin (entry point `vllm.general_plugins`), which the model ships for vLLM 0.26. `env_pack` then packages it with the model. |
-# MAGIC | **`GPU_MEDIUM` (1x A10G, 24 GB)** on AWS / `GPU_LARGE` (A100) on Azure. ⚠️ *Unverified sizing assumption, not yet run on Databricks.* | At 0.631B params the weights are ≈1.3 GB in BF16, and vLLM KV cache plus vision activations should fit in 24 GB. T4 (`GPU_SMALL`) lacks BF16, so A10G is the *expected* smallest suitable GPU. Confirm with `stage=verify` on an A10 before deploying. H100 is more than it needs and can't scale to zero. |
+# MAGIC | **`GPU_MEDIUM` (1x A10G, 24 GB)** on AWS / `GPU_LARGE` (A100) on Azure. Verified on AWS with `GPU_1xA10` AI Runtime and a `GPU_MEDIUM` serving endpoint. | At 0.631B params the weights are ≈1.3 GB in BF16, and vLLM KV cache plus vision activations fit in 24 GB for the sample page. T4 (`GPU_SMALL`) lacks BF16, so A10G is the smallest tested GPU. H100 is more than it needs and can't scale to zero. |
 # MAGIC | No `--attention-config '{"flash_attn_version":3}'`, no DFlash2 speculator | FA3 only runs on Hopper GPUs, and we serve on A10G. DFlash2 is documented for vLLM builds with *native* Parse support, not for the plugin environment, so it's left out for simplicity. |
-# MAGIC | Default prompt `</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>`, `temperature=0`, `top_k=1`, `repetition_penalty=1.1`, `skip_special_tokens=false` | These come from the model card. `skip_special_tokens=false` keeps the class/bbox tokens that postprocessing needs. Inputs are **RGB page images**, so render PDFs to PNG first. Sampling defaults are baked into the server with `--override-generation-config` because SQL `ai_query` can't pass `modelParameters` to custom endpoints. `skip_special_tokens` can only be sent per request. |
+# MAGIC | Default prompt `</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>`, `temperature=0`, `top_k=1`, `repetition_penalty=1.1`, `skip_special_tokens=false` | These come from the model card. Inputs are **RGB page images**, so render PDFs to PNG first. Sampling defaults are baked into the server with `--override-generation-config` because SQL `ai_query` can't pass `modelParameters` to custom endpoints. `skip_special_tokens` can only be sent per request; the bbox/class markers remain in this model's output with either boolean value. |
 # MAGIC
 # MAGIC > ⚠️ **Cost warning:** this notebook creates a **GPU** endpoint. You pay per GPU-instance hour whenever it has replicas running.
 # MAGIC > The `scale_to_zero` widget defaults to `true`: an idle endpoint stops its replicas, the next request waits minutes
@@ -29,12 +29,15 @@
 
 # COMMAND ----------
 
-dbutils.widgets.text("uc_catalog", "perdomo_demos_catalog", "1. Catalog")
-dbutils.widgets.text("uc_schema", "oss_models", "2. Schema")
+dbutils.widgets.text("uc_catalog", "", "1. Catalog")
+dbutils.widgets.text("uc_schema", "", "2. Schema")
 dbutils.widgets.text("uc_model", "nemotron_3_5_parse", "3. Model name")
 dbutils.widgets.text("endpoint_name", "nemotron-3-5-parse", "4. Endpoint name")
-dbutils.widgets.dropdown("scale_to_zero", "true", ["true", "false"], "5. Scale to zero")
-dbutils.widgets.dropdown("stage", "deploy", ["deploy", "verify"], "6. Stage")
+dbutils.widgets.text("hf_repo_id", "nvidia/Nemotron-3.5-Parse", "5. Hugging Face repo")
+dbutils.widgets.text("served_model_name", "nemotron-parse", "6. Served model name")
+dbutils.widgets.text("task_prompt", "</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>", "7. Task prompt")
+dbutils.widgets.dropdown("scale_to_zero", "true", ["true", "false"], "8. Scale to zero")
+dbutils.widgets.dropdown("stage", "deploy", ["deploy", "verify"], "9. Stage")
 
 # COMMAND ----------
 
@@ -80,11 +83,11 @@ if dbutils.widgets.get("stage") == "deploy":
 
 from databricks.sdk.service.serving import ServingModelWorkloadType
 
-MODEL_REPO_ID = "nvidia/Nemotron-3.5-Parse"
+MODEL_REPO_ID = dbutils.widgets.get("hf_repo_id").strip()
 WORK_DIR = "/tmp/nemotron_parse"   # local disk: /Workspace rejects multi-GB files
 MODEL_DIR = "parse35"              # weights folder; also the --model path inside the endpoint's artifacts folder
-SERVED_MODEL_NAME = "nemotron-parse"
-TASK_PROMPT = "</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>"
+SERVED_MODEL_NAME = dbutils.widgets.get("served_model_name").strip()
+TASK_PROMPT = dbutils.widgets.get("task_prompt")
 
 
 def vllm_command(port):
@@ -238,9 +241,7 @@ print(UC_MODEL_NAME, "version", version)
 
 # COMMAND ----------
 
-from datetime import timedelta
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.errors import DatabricksError
 from databricks.sdk.service.serving import EndpointCoreConfigInput, ServedEntityInput
 
 w = WorkspaceClient()
@@ -251,31 +252,16 @@ served_entities = [ServedEntityInput(
     workload_size="Small",
     scale_to_zero_enabled=SCALE_TO_ZERO,
 )]
-print(f"Follow progress at {w.config.host}/ml/endpoints/{ENDPOINT_NAME}")
+# Only request the create/update and return: provisioning takes 10+ minutes and this GPU notebook must not idle (and bill) meanwhile.
+# Do not call .result() / use the *_and_wait variants. `02_query_endpoint.py` queries the endpoint once it is READY.
 if ENDPOINT_NAME in [e.name for e in w.serving_endpoints.list()]:
-    w.serving_endpoints.update_config_and_wait(name=ENDPOINT_NAME, served_entities=served_entities,
-                                               timeout=timedelta(minutes=45))
+    w.serving_endpoints.update_config(name=ENDPOINT_NAME, served_entities=served_entities)
 else:
-    w.serving_endpoints.create_and_wait(name=ENDPOINT_NAME,
-                                        config=EndpointCoreConfigInput(name=ENDPOINT_NAME, served_entities=served_entities),
-                                        timeout=timedelta(minutes=45))
-
-# COMMAND ----------
-
-# A new endpoint can need a few minutes after READY before it accepts requests.
-deadline = time.time() + 10 * 60
-while True:
-    try:
-        reply = w.api_client.do("POST", f"/serving-endpoints/{ENDPOINT_NAME}/invocations",
-                                body=parse_request(PAGE_PNG))
-        break
-    except DatabricksError:
-        if time.time() > deadline:
-            raise
-        time.sleep(15)
-print(reply["choices"][0]["message"]["content"][:2000])
+    w.serving_endpoints.create(name=ENDPOINT_NAME,
+                               config=EndpointCoreConfigInput(name=ENDPOINT_NAME, served_entities=served_entities))
+print(f"Endpoint creation/update requested. Follow progress at {w.config.host}/ml/endpoints/{ENDPOINT_NAME}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC Next: `02_query_endpoint.py` (SQL `ai_query`, REST, MLflow deployments) and `03_endpoint_on_off.py` (stop/start to avoid spend).
+# MAGIC Next: `02_query_endpoint.py` (SQL `ai_query`, REST, SDK, MLflow deployments; run it once the endpoint is READY) and `03_endpoint_on_off.py` (stop/start to avoid spend).

@@ -22,7 +22,9 @@
 # COMMAND ----------
 
 dbutils.widgets.text("endpoint_name", "nemotron-3-5-parse", "Endpoint name")
+dbutils.widgets.dropdown("action", "status", ["status", "turn_off", "turn_on"], "Action")
 ENDPOINT_NAME = dbutils.widgets.get("endpoint_name").strip()
+ACTION = dbutils.widgets.get("action")
 
 # COMMAND ----------
 
@@ -31,6 +33,9 @@ from databricks.sdk import WorkspaceClient
 
 w = WorkspaceClient()
 API = f"/api/2.0/serving-endpoints/{ENDPOINT_NAME}"
+
+
+from databricks.sdk.errors import NotFound
 
 
 def status() -> dict:
@@ -52,7 +57,18 @@ def _wait(predicate, timeout_min=45):
 
 
 def turn_off(wait=True):
-    """Stop the endpoint: shuts down its GPU compute (no GPU spend); queries return 400 until turn_on()."""
+    """Stop the endpoint: shuts down its GPU compute (no GPU spend); queries return 400 until turn_on().
+    Safe to call when the endpoint is missing (nothing to stop), already stopped, or mid-update (waits for the update first)."""
+    try:
+        s = status()
+    except NotFound:
+        print(f"Endpoint {ENDPOINT_NAME} does not exist; nothing to stop.")
+        return {}
+    if s.get("config_update") == "IN_PROGRESS":  # a stop is rejected during an update: let it finish first
+        s = _wait(lambda s: s.get("config_update") != "IN_PROGRESS")
+    if s.get("ready") != "READY":
+        print(f"Endpoint already not serving: {s}")
+        return s
     w.api_client.do("POST", f"{API}/config:stop")
     # Done = not READY and no update in flight. _wait raises on UPDATE_FAILED first.
     return _wait(lambda s: s.get("ready") != "READY" and s.get("config_update") == "NOT_UPDATING") if wait else status()
@@ -64,12 +80,11 @@ def turn_on(wait=True):
     return _wait(lambda s: s.get("ready") == "READY" and s.get("config_update") == "NOT_UPDATING") if wait else status()
 
 
-status()
+if ACTION == "turn_off":
+    final_state = turn_off()
+elif ACTION == "turn_on":
+    final_state = turn_on()
+else:
+    final_state = status()
 
-# COMMAND ----------
-
-# turn_off()
-
-# COMMAND ----------
-
-# turn_on()
+print(final_state)

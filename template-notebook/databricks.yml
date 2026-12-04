@@ -1,0 +1,34 @@
+bundle:
+  name: nemotron-parse-template
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    default: perdomo_demos_catalog
+  schema:
+    default: oss_models
+  model_name:
+    default: nemotron_3_5_parse
+  endpoint_name:
+    default: nemotron-3-5-parse
+  hf_repo_id:
+    default: nvidia/Nemotron-3.5-Parse
+  served_model_name:
+    default: nemotron-parse
+  volume:
+    default: sample_docs
+  task_prompt:
+    default: "</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>"
+  scale_to_zero:
+    default: "true"
+  stage:
+    default: deploy
+  action:
+    default: turn_off
+
+targets:
+  dev:
+    default: true
+    mode: development
