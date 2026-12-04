@@ -14,28 +14,14 @@ These notebooks deploy [`nvidia/Nemotron-3.5-Parse`](https://huggingface.co/nvid
 `catalog` and `schema` are **required** variables (no defaults): you must supply them at deploy time. Use e.g.
 `my_catalog` / `my_schema` as placeholders for your own; the schema must already exist.
 
-**1. Authenticate (selecting the workspace)**
+**1. Authenticate, validate, deploy, execute commands**
 ```bash
 databricks auth login --host <workspace-url> --profile <profile>
-databricks current-user me --profile <profile>        # check: prints your user
-```
-
-**2. Deploy, filling the variables**
-```bash
 cd template-notebook
 databricks bundle validate --strict -t dev --profile <profile> --var catalog=<catalog> --var schema=<schema>
-databricks bundle deploy -t dev --profile <profile> --var catalog=<catalog> --var schema=<schema> --var endpoint_name=<endpoint-name>
-```
-`endpoint_name` (default `nemotron-3-5-parse`) is optional; other variables (`model_name`, `volume`, ...) also have defaults and can be
-overridden with `--var`. Alternatives to `--var`: export `BUNDLE_VAR_catalog=<catalog>` and `BUNDLE_VAR_schema=<schema>`, or add a
-`variables:` block (`catalog: ...`, `schema: ...`) under the `dev` target in `databricks.yml`. Without them, validate/deploy fail with
-"no value assigned to required variable".
-
-**3. Start the job**
-```bash
+databricks bundle deploy -t dev --profile <profile> --var catalog=<catalog> --var schema=<schema>
 databricks bundle run nemotron_parse_workflow -t dev --profile <profile> --var catalog=<catalog> --var schema=<schema>
 ```
-Override a job parameter for one run with `--params`, e.g. `--params action=turn_on`. The final action defaults to `turn_off`.
 
 **What to expect.** The bundle creates one Lakeflow Job with three sequential tasks: deploy/update the model and endpoint on a
 `GPU_1xA10` AI Runtime notebook, query it on serverless CPU, then stop it on serverless CPU. A successful run leaves the endpoint
