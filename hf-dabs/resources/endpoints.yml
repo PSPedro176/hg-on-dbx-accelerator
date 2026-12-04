@@ -1,0 +1,30 @@
+# Model Serving endpoints: ONE block per model. An endpoint needs an existing model VERSION, which only exists after the
+# import job has run - so the example block below is COMMENTED OUT and the first `bundle deploy` succeeds on a clean
+# workspace. Workflow (README "How it works"): deploy -> run the job -> UNCOMMENT the block (including the two
+# `resources:` lines) and set its version variable -> deploy again. Blocks you already activated are never touched
+# by adding another one.
+#
+# TO ADD A MODEL: copy the block, then change
+#   - the key (endpoint_<name>), `name`, `entity_name`, `served_entities[0].name`, `served_model_name`
+#   - the version variable `${var.version_<name>}` (declare it in databricks.yml, set it to the job's printed version)
+#   - the size (see "Sizing" in the README)
+#
+# resources:
+#   model_serving_endpoints:
+#
+#     endpoint_smollm2_360m_instruct:
+#       name: hf-smollm2_360m_instruct
+#       config:
+#         served_entities:
+#           - name: smollm2_360m_instruct
+#             entity_name: ${var.catalog}.${var.schema}.smollm2_360m_instruct
+#             entity_version: ${var.version_smollm2_360m_instruct}
+#             # CPU serving: right-sized for a 360M model and the cheapest option. Billed only while replicas run
+#             # (scale to zero = idle is free). For bigger models use a GPU, see "Sizing" in the README.
+#             workload_type: CPU
+#             workload_size: Small
+#             scale_to_zero_enabled: true
+#         traffic_config:
+#           routes:
+#             - served_model_name: smollm2_360m_instruct
+#               traffic_percentage: 100

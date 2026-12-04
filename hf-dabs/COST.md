@@ -14,12 +14,11 @@ The page lists rates by GPU config; the `workload_type` mapping comes from the G
 
 | `workload_type` | GPU | DBU/h | $/h @ $0.07 | $/month (730 h) |
 |---|---|---|---|---|
-| CPU (per page FAQ: "standard workloads" 4 DBU/h) | – | 4 | 0.28 | 204 |
+| `CPU` (default for the SmolLM2 example; per page FAQ: "standard workloads" 4 DBU/h) | – | 4 | 0.28 | 204 |
 | `GPU_SMALL` | 1×T4 | 10.48 | 0.73 | 536 |
 | `GPU_MEDIUM` | 1×A10G | 20.00 | 1.40 | 1,022 |
 | `GPU_LARGE` (Beta, limited regions) | 1×L40(S) 48 GB | 44.86 | 3.14 | 2,292 |
 | `MULTIGPU_MEDIUM` | 4×A10G | 112.00 | 7.84 | 5,723 |
-| `GPU_MEDIUM_8` | 8×A10G | 290.80 | 20.36 | 14,860 |
 
 Notes
 - Per endpoint **replica**; GPU replicas = concurrency / 4, so `workload_size` above `Small` or autoscaling multiplies the cost.
@@ -29,5 +28,9 @@ Notes
 
 ## One-off import job (AI Runtime, A10)
 Billed as DBUs on the *Model Training* SKU per GPU-hour (per the AI Runtime pricing page FAQ). The $/GPU-hour for A10 was **not retrievable**
-from the page; a web search summary quoted ≈ $2.50/GPU-h (A10) — **unverified secondary source, confirm before relying on it**. The job needs
-roughly the download + log time (minutes for ≤8B models), so expect cents to a few dollars per run; it is not a 24/7 cost.
+from the page, so no dollar figure is given here; check the pricing page. The job only needs roughly the download + log time
+(about 1–2 minutes of execution for the 360M example, longer for bigger models); it is not a 24/7 cost.
+
+## Provisioned throughput (Llama/Mistral/Qwen-style models)
+`get-model-optimization-info` reports 85 DBU/h (~$5.95/h @ $0.07, ~$4.3k/month 24/7) per 35,000 tokens/s chunk for SmolLM2-360M. Not used in
+the default example (the deploy was rejected, see README) — it is listed so nobody is surprised if they enable it.

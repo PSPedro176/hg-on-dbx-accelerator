@@ -1,91 +1,92 @@
 # Hugging Face → Unity Catalog → Model Serving (DABs)
 
-Give the bundle a **list of Hugging Face model ids**; it imports each into Unity Catalog and serves it on a
-Databricks Model Serving endpoint. Everything is declarative except logging a model *version* from the job.
+Import Hugging Face models into Unity Catalog and serve them on Model Serving. **Plain YAML** (no Python resource
+generation): you can read each resource in its own file. Default example: `HuggingFaceTB/SmolLM2-360M-Instruct` (ungated).
 
-| Piece | How |
-|---|---|
-| UC model (`<catalog>.<schema>.<name>`) | `registered_models` resource (generated per list item) |
-| Endpoint `hf-<name>` | `model_serving_endpoints` resource (generated per list item) |
-| Model version | Lakeflow job `import_hf_models` on AI Runtime (GPU) → `mlflow.transformers.log_model(registered_model_name=...)` |
-
-## Layout
 ```
-databricks.yml        variables (models list, catalog, schema, HF secret) + target dev
-resources/__init__.py Python resources (pydabs): loops over the list -> models, endpoints, job
-src/import_models.py  the job notebook (download HF model, log version to UC)
-requirements-bundle.txt  databricks-bundles (pydabs), needs CLI >= 0.275
-COST.md               24/7 cost of each endpoint size
+databricks.yml          bundle, variables (catalog, schema, models list, endpoint versions), target dev
+resources/models.yml    UC registered models            (one block per model)
+resources/job.yml       Lakeflow job on AI Runtime GPU  (loops over the models list)
+resources/endpoints.yml serving endpoints (one block per model, added once its version exists)
+src/import_models.py    the only imperative code: download HF model -> mlflow.log_model -> new UC model version
+COST.md                 what endpoints cost
 ```
 
-## Configure the list
-Edit `variables.models.default` in `databricks.yml` (or override with a target / `--var`). Per item:
+## How it works
 
-| Field | Meaning |
-|---|---|
-| `repo` | HF repo id, e.g. `Qwen/Qwen2.5-0.5B-Instruct` |
-| `name` | short name → UC model name and endpoint `hf-<name>` (letters, digits, `_`) |
-| `task` | transformers pipeline task (`text-generation`, `feature-extraction`, ...) |
-| `mlflow_task` | optional MLflow task, e.g. `llm/v1/chat` (gives a chat-compatible endpoint + signature) |
-| `revision` | optional HF commit/tag to pin |
-| `workload_type`, `workload_size`, `scale_to_zero` | endpoint sizing (guide below) |
-| `version` | UC model version to serve. **Empty = no endpoint yet** (see deploy order) |
+```
+ 1. deploy                 ->  UC model (empty) + import job                     (declarative)
+ 2. run import_hf_models   ->  HF download -> new UC model VERSION                (A10 GPU job; prints {"<model>": "<version>"})
+ 3. uncomment the model's endpoint block + set its version_<name> variable        (resources/endpoints.yml, databricks.yml)
+ 4. deploy                 ->  adds the serving endpoint; existing ones untouched (declarative)
+ 5. query, then `config:stop` when done                                          (pay only while running)
+```
 
-### Sizing guide (AWS; weights in fp16 ≈ 2 GB per 1B params, + ~30% headroom for KV cache)
-| Model size | `workload_type` | GPU | GPU mem |
-|---|---|---|---|
-| ≤ ~3B params (or embeddings) | `GPU_SMALL` | 1×T4 | 16 GB |
-| ~3–8B | `GPU_MEDIUM` | 1×A10G | 24 GB |
-| ~8–30B (fp16, tensor-parallel) | `MULTIGPU_MEDIUM` | 4×A10G | 96 GB |
-| ~30–70B | `GPU_MEDIUM_8` | 8×A10G | 192 GB |
+One target (`dev`), one deployment: **every `bundle deploy` applies everything declared**, so a deploy only ever adds/changes
+what you edited. An endpoint needs an existing model *version*, which only exists after the job ran — so a model's endpoint
+block ships **commented out** in `resources/endpoints.yml` so the first deploy succeeds on a clean workspace; you uncomment it *after* step 2 (DABs cannot loop or create versions). Endpoint `entity_version`
+is a variable: rolling a new version = set the variable + deploy. The job loops over the `models` variable inside the
+notebook (the first attempt with `for_each_task` failed on serverless GPU: "ForEach Tasks is not supported in Serverless GPU").
 
-`workload_size`: `Small` = 4 concurrent requests per replica (GPU replicas = concurrency / 4); use `Medium`/`Large` for more.
-`scale_to_zero: true` stops billing after 30 min idle (first request then has a cold start, minutes for big models).
-`GPU_LARGE` (1×L40 48 GB) is also valid but Beta and limited to some AWS regions (see docs); `GPU_XLARGE*` are not in the AWS docs table — not used here.
-Table source: docs.databricks.com/aws/en/machine-learning/model-serving/create-manage-serving-endpoints.
-
-## Why the deploy has two passes (chicken-and-egg)
-An endpoint needs an existing model *version*, DABs cannot loop, and the version only exists after the job ran. So:
-Python resources generate one model (+ one endpoint **once `version` is set**) per list item, and the job output tells you the versions.
-
-## Deploy order
-Prereqs: Databricks CLI ≥ 0.275, `uv`/`python3`, a catalog+schema you can create models in
-(this bundle does not create the schema). Always pass your chosen profile.
+### Run it
+Prereqs: a recent Databricks CLI (tested with 1.27), an existing catalog + schema you can create models in (set
+`catalog`/`schema` in `databricks.yml`), and the workspace preview **"Serverless workspace base environment support in Jobs"**
+enabled (needed for `databricks_ai_v6` in jobs). Always pass your profile.
 ```bash
 cd hf-dabs
-python3 -m venv .venv && .venv/bin/pip install -r requirements-bundle.txt     # pydabs
-databricks bundle validate -t dev --profile <PROFILE>
-databricks bundle deploy   -t dev --profile <PROFILE>   # 1) creates UC models + the job (no endpoints: versions empty)
-databricks bundle run import_hf_models -t dev --profile <PROFILE>   # 2) downloads HF models, logs versions; prints {"name": "version"}
-# 3) put the printed versions in `version:` for each item of the models list, then:
-databricks bundle deploy   -t dev --profile <PROFILE>   # 4) creates/updates the serving endpoints
+databricks bundle validate -p <PROFILE>
+databricks bundle deploy   -p <PROFILE>                 # 1  models + job (endpoint block still commented out)
+databricks bundle run import_hf_models -p <PROFILE>     # 2  notebook output: {"<catalog>.<schema>.<name>": "<version>"}
+#   3: uncomment the endpoint block in resources/endpoints.yml (both `resources:` lines) and set version_<name>
+#      in databricks.yml (or --var / BUNDLE_VAR_version_<name>=<N>)
+databricks bundle deploy   -p <PROFILE>                 # 4  creates the endpoint (deploy returned once it was READY in our run)
+databricks serving-endpoints query hf-<name> -p <PROFILE> \
+  --json '{"messages":[{"role":"user","content":"Hello"}],"max_tokens":64}'      # needs mlflow_task: llm/v1/chat
+databricks api post /api/2.0/serving-endpoints/hf-<name>/config:stop -p <PROFILE>  # 5  pause (suspend: STOPPED)
 ```
-To roll a new model version: re-run step 2, update `version`, re-run step 4 (zero-downtime update).
-Adding a model = add an item, repeat steps 1-4.
+Step 2 re-imports every model in the list (a new version each time). Keep the `version_<name>` of live endpoints unchanged
+(pin them with `--var`/`BUNDLE_VAR_…`) unless you want to roll them. Tested: after `config:stop`, a `bundle deploy` with no
+config change leaves the endpoint STOPPED (plan shows no drift); a deploy that *changes* a stopped endpoint's config was not tested.
+Do not `bundle destroy` unless you want to delete the models and all their versions.
 
-## Compute: "AI Runtime Medium"
-Current docs (docs.databricks.com/aws/en/machine-learning/ai-runtime/…) have **no "Medium" size**; AI Runtime (serverless GPU)
-is selected per task with `compute.hardware_accelerator` (valid: `GPU_1xA10`, `GPU_1xH100`, `GPU_1xRTX6000`, `GPU_8xH100`, `GPU_8xB300`)
-plus an environment with `base_environment: databricks_ai_v6`. I assumed "Medium" means the single-A10 tier (unconfirmed naming) and used
-`GPU_1xA10` (24 GB, enough to load ≤~8B models in fp16). Change to `GPU_1xH100` in `resources/__init__.py` for larger models.
+### How to add a model
+1. `databricks.yml`: add an entry to the `models` JSON list (`repo`, `name`, `mlflow_task`) and a variable `version_<name>`.
+2. `resources/models.yml`: copy the one block, change key (`model_<name>`), `name`, `comment`.
+3. `bundle deploy`, then `bundle run import_hf_models` (steps 1–2). Existing endpoints are not touched.
+4. `resources/endpoints.yml`: uncomment the example block (or, for further models, copy an active one) and change key, `name`, `entity_name`, version variable, `served_entities[0].name`,
+   `served_model_name`, size. Set `version_<name>` to the printed version.
+5. `bundle deploy` again (step 4). *Verified:* adding `SmolLM2-135M-Instruct` this way left the running/stopped
+   `hf-smollm2_360m_instruct` endpoint unchanged (plan: 1 add, 0 delete; state stayed STOPPED).
+
+## Compute for the job ("AI Runtime")
+`resources/job.yml` sets `compute.hardware_accelerator` on the task plus `environments[].spec.base_environment: databricks_ai_v6`.
+Valid values (bundle schema, CLI 1.27): `GPU_1xA10`, `GPU_1xH100`, `GPU_8xH100`, `GPU_8xB300` — **there is no "medium" size**.
+`GPU_1xA10` provisions an **NVIDIA A10G (24 GB)** (verified in an e2e run); use `GPU_1xH100` for models > ~8B params.
+
+## Sizing the endpoint
+`resources/endpoints.yml` uses CPU (`workload_type: CPU`, `Small`) — enough for a 360M model. Pick by model:
+
+| Model | `workload_type` | Notes |
+|---|---|---|
+| ≲ 1B params (text generation) | `CPU` | cheapest |
+| ≤ ~3B | `GPU_SMALL` (1×T4 16 GB) | custom GPU serving |
+| ~3–8B | `GPU_MEDIUM` (1×A10G 24 GB) | |
+| ~8–30B | `MULTIGPU_MEDIUM` (4×A10G) | larger: `GPU_XLARGE` / `GPU_XLARGE_8` exist in CLI 1.27 but are not priced in COST.md |
+
+⚠️ **Provisioned-throughput trap.** For Llama/Mistral/Qwen-style architectures the platform *rejects* GPU custom serving
+("this model is eligible for provisioned throughput, so it must be served with provisioned throughput"). Then you must set
+`min/max_provisioned_throughput` (a multiple of the chunk size from
+`databricks api get /api/2.0/serving-endpoints/get-model-optimization-info/<catalog.schema.model>/<version>`; SmolLM2: 35000 tokens/s,
+85 DBU/h). In our test, PT for SmolLM2 was then rejected at deploy time ("Model is not eligible to deploy with advanced hardware
+and optimized throughput bands"), so we serve it on **CPU**, which the GPU check does not apply to.
+`scale_to_zero_enabled: true` makes an idle endpoint free (cold start of a few minutes).
+
+`src/import_models.py` only supports `text-generation` models (the pipeline task is hard-coded); embeddings etc. need a code change.
 
 ## Gated / private models
-Create a secret scope + key and set the variables (`--var hf_secret_scope=hf --var hf_secret_key=hf_token`):
 ```bash
-databricks secrets create-scope hf --profile <PROFILE>
-databricks secrets put-secret hf hf_token --string-value <HF_TOKEN> --profile <PROFILE>
+databricks secrets create-scope hf -p <PROFILE>
+databricks secrets put-secret hf hf_token --string-value <HF_TOKEN> -p <PROFILE>
+# then deploy with: --var hf_secret_scope=hf --var hf_secret_key=hf_token
 ```
-The job user needs READ on the scope. The token is only used at import; endpoints serve the weights stored in UC.
-
-## Test an endpoint
-```bash
-databricks serving-endpoints get hf-<name> --profile <PROFILE>     # wait for ready=READY, config_update=NOT_UPDATING
-databricks serving-endpoints query hf-<name> --profile <PROFILE> \
-  --json '{"messages":[{"role":"user","content":"Hello"}],"max_tokens":64}'
-```
-(`messages` requires `mlflow_task: llm/v1/chat`.)
-
-## Destroy
-```bash
-databricks bundle destroy -t dev --profile <PROFILE>   # deletes endpoints, job and the registered models (and their versions)
-```
+The token is only used by the job; endpoints serve the weights stored in UC.
