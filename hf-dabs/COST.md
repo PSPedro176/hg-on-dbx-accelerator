@@ -19,7 +19,6 @@ The page lists rates by GPU config; the `workload_type` mapping comes from the G
 | `GPU_MEDIUM` | 1×A10G | 20.00 | 1.40 | 1,022 |
 | `GPU_LARGE` (Beta, limited regions) | 1×L40(S) 48 GB | 44.86 | 3.14 | 2,292 |
 | `MULTIGPU_MEDIUM` | 4×A10G | 112.00 | 7.84 | 5,723 |
-| `GPU_MEDIUM_8` | 8×A10G | 290.80 | 20.36 | 14,860 |
 
 Notes
 - Per endpoint **replica**; GPU replicas = concurrency / 4, so `workload_size` above `Small` or autoscaling multiplies the cost.
@@ -33,5 +32,5 @@ from the page; a web search summary quoted ≈ $2.50/GPU-h (A10) — **unverifie
 roughly the download + log time (minutes for ≤8B models), so expect cents to a few dollars per run; it is not a 24/7 cost.
 
 ## Provisioned throughput (Llama/Mistral/Qwen-style models)
-`get-model-optimization-info` reports 85 DBU/h (~$5.95/h @ $0.07, ~$4,3k/month 24/7) per 35,000 tokens/s chunk for SmolLM2-360M. Not used in
+`get-model-optimization-info` reports 85 DBU/h (~$5.95/h @ $0.07, ~$4.3k/month 24/7) per 35,000 tokens/s chunk for SmolLM2-360M. Not used in
 the default example (the deploy was rejected, see README) — it is listed so nobody is surprised if they enable it.
