@@ -9,25 +9,38 @@ These notebooks deploy [`nvidia/Nemotron-3.5-Parse`](https://huggingface.co/nvid
 | `02_query_endpoint.py` | Stores a sample PDF and PNG in a UC Volume and queries the endpoint with SQL `ai_query` (`files => content`, which reports the custom-endpoint capability limitation without aborting, and a text-only `spark.sql` smoke test that asserts `ai_query` reaches the endpoint), REST (`requests`), the Databricks SDK (`w.api_client.do`), and the MLflow deployments client. Optionally postprocesses the output to Markdown. | Any notebook compute (CPU OK; DBR 15.4+ or serverless for `ai_query`) |
 | `03_endpoint_on_off.py` | Runs `status()`, `turn_off()` or `turn_on()` from the `action` widget through the endpoint `config:stop` and `config:start` REST routes. | Any |
 
-## Deploy and run as a bundle
+## Getting started
 
-The bundle creates one Lakeflow Job with three sequential tasks: deploy/update the model and endpoint on a
-`GPU_1xA10` AI Runtime notebook, query it on serverless CPU, then stop it on serverless CPU. The final action
-defaults to `turn_off`, so a successful run leaves the endpoint paused and not consuming GPU compute.
+`catalog` and `schema` are **required** variables (no defaults): you must supply them at deploy time. Use e.g.
+`my_catalog` / `my_schema` as placeholders for your own; the schema must already exist.
 
+**1. Authenticate (selecting the workspace)**
+```bash
+databricks auth login --host <workspace-url> --profile <profile>
+databricks current-user me --profile <profile>        # check: prints your user
+```
+
+**2. Deploy, filling the variables**
 ```bash
 cd template-notebook
-databricks bundle validate --strict -t dev --profile <profile>
-databricks bundle deploy -t dev --profile <profile>
-databricks bundle run nemotron_parse_workflow -t dev --profile <profile>
+databricks bundle validate --strict -t dev --profile <profile> --var catalog=<catalog> --var schema=<schema>
+databricks bundle deploy -t dev --profile <profile> --var catalog=<catalog> --var schema=<schema> --var endpoint_name=<endpoint-name>
 ```
+`endpoint_name` (default `nemotron-3-5-parse`) is optional; other variables (`model_name`, `volume`, ...) also have defaults and can be
+overridden with `--var`. Alternatives to `--var`: export `BUNDLE_VAR_catalog=<catalog>` and `BUNDLE_VAR_schema=<schema>`, or add a
+`variables:` block (`catalog: ...`, `schema: ...`) under the `dev` target in `databricks.yml`. Without them, validate/deploy fail with
+"no value assigned to required variable".
 
-Bundle variables set the job-parameter defaults in `databricks.yml`. Override them at deploy time with
-`--var`, or override a job parameter for one run with `--params`; for example:
-
+**3. Start the job**
 ```bash
-databricks bundle run nemotron_parse_workflow -t dev --profile <profile> --params action=turn_on
+databricks bundle run nemotron_parse_workflow -t dev --profile <profile> --var catalog=<catalog> --var schema=<schema>
 ```
+Override a job parameter for one run with `--params`, e.g. `--params action=turn_on`. The final action defaults to `turn_off`.
+
+**What to expect.** The bundle creates one Lakeflow Job with three sequential tasks: deploy/update the model and endpoint on a
+`GPU_1xA10` AI Runtime notebook, query it on serverless CPU, then stop it on serverless CPU. A successful run leaves the endpoint
+paused and not consuming GPU compute. **The first attempt of task `02` is expected to fail** (endpoint not ready yet) and is retried
+automatically; see below.
 
 Notebook `01` only *requests* the endpoint and ends, so the GPU task is not billed while the endpoint provisions. The endpoint
 often needs more than 10 minutes, so **the first attempt of task `02` is expected to fail fast** ("endpoint is not ready") and is
@@ -49,7 +62,7 @@ stopped (`03`) or, with scale-to-zero, idle for 30 minutes; AI Runtime bills onl
 
 ## Prerequisites
 - The workspace has **AI Runtime / Serverless GPU** and the **Custom LLM Serving** preview turned on (AWS/Azure US regions; GCP isn't supported).
-- You can create models in the bundle variables `catalog`/`schema` (defaults set in `databricks.yml`; override with `--var catalog=... --var schema=...`) and create a Volume there for `02`.
+- You can create models in the bundle variables `catalog`/`schema` (required; pass `--var catalog=... --var schema=...`) and create a Volume there for `02`.
 - The notebook can reach `huggingface.co` to download weights. No HF token is needed because the model is not gated.
 - MLflow ≥ 3.12 and databricks-sdk ≥ 0.102 (`01` installs both). You have to log the model from a GPU AI Runtime notebook, because a CPU log packs CPU wheels.
 

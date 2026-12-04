@@ -6,9 +6,9 @@ include:
 
 variables:
   catalog:
-    default: perdomo_demos_catalog
+    description: Unity Catalog catalog for the registered model and sample Volume (required; no default).
   schema:
-    default: oss_models
+    description: Unity Catalog schema for the registered model and sample Volume (must already exist; required, no default).
   model_name:
     default: nemotron_3_5_parse
   endpoint_name:

@@ -28,21 +28,42 @@ block ships **commented out** in `resources/endpoints.yml` so the first deploy s
 is a variable: rolling a new version = set the variable + deploy. The job loops over the `models` variable inside the
 notebook (the first attempt with `for_each_task` failed on serverless GPU: "ForEach Tasks is not supported in Serverless GPU").
 
-### Run it
-Prereqs: a recent Databricks CLI (tested with 1.27), an existing catalog + schema you can create models in (set
-`catalog`/`schema` in `databricks.yml`), and the workspace preview **"Serverless workspace base environment support in Jobs"**
-enabled (needed for `databricks_ai_v6` in jobs). Always pass your profile.
+### Getting started
+Prereqs: a recent Databricks CLI (tested with 1.27), an existing catalog + schema you can create models in, and the
+workspace preview **"Serverless workspace base environment support in Jobs"** enabled (needed for `databricks_ai_v6` in jobs).
+`catalog` and `schema` are **required** variables (no defaults), so you must supply them at deploy time.
+
+**1. Authenticate (selecting the workspace)**
+```bash
+databricks auth login --host <workspace-url> --profile <profile>
+databricks current-user me --profile <profile>        # check: prints your user
+```
+
+**2. Deploy, filling the variables**
 ```bash
 cd hf-dabs
-databricks bundle validate -p <PROFILE>
-databricks bundle deploy   -p <PROFILE>                 # 1  models + job (endpoint block still commented out)
-databricks bundle run import_hf_models -p <PROFILE>     # 2  notebook output: {"<catalog>.<schema>.<name>": "<version>"}
-#   3: uncomment the endpoint block in resources/endpoints.yml (both `resources:` lines) and set version_<name>
-#      in databricks.yml (or --var / BUNDLE_VAR_version_<name>=<N>)
-databricks bundle deploy   -p <PROFILE>                 # 4  creates the endpoint (deploy returned once it was READY in our run)
-databricks serving-endpoints query hf-<name> -p <PROFILE> \
+databricks bundle validate --profile <profile> --var catalog=<catalog> --var schema=<schema>
+databricks bundle deploy   --profile <profile> --var catalog=<catalog> --var schema=<schema>
+# optional: --var 'models=[{"repo":"<org>/<model>","name":"<name>","mlflow_task":"llm/v1/chat"}]'
+#           --var version_<name>=<N>   (endpoint version, see step 3 below)
+```
+Alternatives to `--var`: export `BUNDLE_VAR_catalog=<catalog>` and `BUNDLE_VAR_schema=<schema>`, or add a `variables:` block
+(`catalog: ...`, `schema: ...`) under the `dev` target in `databricks.yml`. Use the same values on every later `bundle` command
+(use e.g. `my_catalog` / `my_schema` as placeholders). Without them, validate/deploy fail with "no value assigned to required variable".
+
+**3. Run the import job, then add the endpoint**
+```bash
+databricks bundle run import_hf_models --profile <profile> --var catalog=<catalog> --var schema=<schema>
+# notebook output: {"<catalog>.<schema>.<name>": "<version>"}
+```
+Then: uncomment the endpoint block in `resources/endpoints.yml` (both `resources:` lines), set `version_<name>` to the printed
+version (in `databricks.yml`, or `--var` / `BUNDLE_VAR_version_<name>=<N>`), and deploy again (creates the endpoint; deploy
+returned once it was READY in our run). Query it, and stop it when done:
+```bash
+databricks bundle deploy --profile <profile> --var catalog=<catalog> --var schema=<schema> --var version_<name>=<N>
+databricks serving-endpoints query hf-<name> --profile <profile> \
   --json '{"messages":[{"role":"user","content":"Hello"}],"max_tokens":64}'      # needs mlflow_task: llm/v1/chat
-databricks api post /api/2.0/serving-endpoints/hf-<name>/config:stop -p <PROFILE>  # 5  pause (suspend: STOPPED)
+databricks api post /api/2.0/serving-endpoints/hf-<name>/config:stop --profile <profile>   # pause (suspend: STOPPED)
 ```
 Step 2 re-imports every model in the list (a new version each time). Keep the `version_<name>` of live endpoints unchanged
 (pin them with `--var`/`BUNDLE_VAR_…`) unless you want to roll them. Tested: after `config:stop`, a `bundle deploy` with no
@@ -52,10 +73,10 @@ Do not `bundle destroy` unless you want to delete the models and all their versi
 ### How to add a model
 1. `databricks.yml`: add an entry to the `models` JSON list (`repo`, `name`, `mlflow_task`) and a variable `version_<name>`.
 2. `resources/models.yml`: copy the one block, change key (`model_<name>`), `name`, `comment`.
-3. `bundle deploy`, then `bundle run import_hf_models` (steps 1–2). Existing endpoints are not touched.
+3. `bundle deploy`, then `bundle run import_hf_models` (steps 2–3). Existing endpoints are not touched.
 4. `resources/endpoints.yml`: uncomment the example block (or, for further models, copy an active one) and change key, `name`, `entity_name`, version variable, `served_entities[0].name`,
    `served_model_name`, size. Set `version_<name>` to the printed version.
-5. `bundle deploy` again (step 4). *Verified:* adding `SmolLM2-135M-Instruct` this way left the running/stopped
+5. `bundle deploy` again (step 3, endpoint). *Verified:* adding `SmolLM2-135M-Instruct` this way left the running/stopped
    `hf-smollm2_360m_instruct` endpoint unchanged (plan: 1 add, 0 delete; state stayed STOPPED).
 
 ## Compute for the job ("AI Runtime")
