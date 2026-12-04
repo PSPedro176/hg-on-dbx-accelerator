@@ -1,0 +1,11 @@
+# Unity Catalog registered models. The job logs VERSIONS into these; the bundle owns the model itself.
+#
+# TO ADD A MODEL: copy one block, change the key (model_<name>), `name` and `comment`.
+resources:
+  registered_models:
+
+    model_smollm2_360m_instruct:
+      name: smollm2_360m_instruct
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema}
+      comment: HuggingFaceTB/SmolLM2-360M-Instruct imported from Hugging Face

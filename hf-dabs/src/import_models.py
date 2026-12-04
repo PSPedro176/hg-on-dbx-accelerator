@@ -1,42 +1,60 @@
 # Databricks notebook source
-# Imports each Hugging Face model and logs a version into the UC model declared by the bundle.
-# (Registration + serving endpoints are declared in the bundle; this only logs model VERSIONS.)
+# Downloads each Hugging Face model in the job parameter `models` (JSON list of {repo, name, mlflow_task})
+# and logs a new version to its Unity Catalog model <catalog>.<schema>.<name>.
+# Nothing else lives here: the UC model and the serving endpoint are declared in resources/*.yml.
 
 # COMMAND ----------
-# MAGIC %pip install -q mlflow==3.12.0 transformers==4.57.6 accelerate==1.13.0  # versions of serverless env v6; adjust if databricks_ai_v6 differs
-
-# COMMAND ----------
-dbutils.library.restartPython()  # noqa: F821
+dbutils.widgets.text("models", "")          # noqa: F821  (all five are job parameters)
+dbutils.widgets.text("catalog", "")         # noqa: F821
+dbutils.widgets.text("schema", "")          # noqa: F821
+dbutils.widgets.text("hf_secret_scope", "")  # noqa: F821
+dbutils.widgets.text("hf_secret_key", "")   # noqa: F821
 
 # COMMAND ----------
 import json, os
-import mlflow, transformers
 
-mlflow.set_registry_uri("databricks-uc")
+import accelerate
+import mlflow
+import torch
+import transformers
+
 get = dbutils.widgets.get  # noqa: F821
-for p in ["catalog", "schema", "hf_secret_scope", "hf_secret_key", "models"]:
-    dbutils.widgets.text(p, "")  # noqa: F821
 
-if get("hf_secret_scope"):  # gated/private models
+if get("hf_secret_scope"):  # only for gated/private models
     os.environ["HF_TOKEN"] = dbutils.secrets.get(get("hf_secret_scope"), get("hf_secret_key"))  # noqa: F821
 
+mlflow.set_registry_uri("databricks-uc")
+
+print("Accelerator:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (CPU)")
+
+# Pin a minimal serving environment. Letting MLflow infer requirements from the AI Runtime env pulls in
+# flash-attn & friends, and the serving container build then fails.
+pip_requirements = [
+    f"mlflow=={mlflow.__version__}",
+    f"transformers=={transformers.__version__}",
+    f"accelerate=={accelerate.__version__}",
+    f"torch=={torch.__version__.split('+')[0]}",
+]
+
+# COMMAND ----------
 versions = {}
-for m in json.loads(get("models")):
-    full_name = f"{get('catalog')}.{get('schema')}.{m['name']}"
-    pipe = transformers.pipeline(m["task"], model=m["repo"], revision=m["revision"] or None,
-                                 torch_dtype="auto", device_map="auto")
-    with mlflow.start_run(run_name=m["name"]):
+for model in json.loads(get("models")):
+    full_name = f"{get('catalog')}.{get('schema')}.{model['name']}"
+    pipe = transformers.pipeline("text-generation", model=model["repo"], torch_dtype="auto", device_map="auto")
+
+    with mlflow.start_run(run_name=model["name"]):
         info = mlflow.transformers.log_model(
             transformers_model=pipe,
             artifact_path="model",
-            task=m["mlflow_task"] or None,
+            task=model.get("mlflow_task") or None,
             registered_model_name=full_name,
-            metadata={"hf_repo": m["repo"], "hf_revision": m["revision"] or "default"},
+            pip_requirements=pip_requirements,
+            metadata={"hf_repo": model["repo"]},
         )
-    versions[m["name"]] = info.registered_model_version
-    print(f"{m['repo']} -> {full_name} version {info.registered_model_version}")
+    versions[full_name] = info.registered_model_version
+    print(f"{model['repo']} -> {full_name} version {info.registered_model_version}")
     del pipe
 
-print("Set these in the `models` variable (field `version`), then re-run `bundle deploy`:")
+print("Set these versions in the `version_<name>` variables, then deploy -t serve:")
 print(json.dumps(versions, indent=2))
 dbutils.notebook.exit(json.dumps(versions))  # noqa: F821

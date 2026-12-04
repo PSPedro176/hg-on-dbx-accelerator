@@ -1,44 +1,53 @@
-# Hugging Face -> Unity Catalog -> Model Serving accelerator (see README.md for deploy order).
+# Hugging Face -> Unity Catalog -> Model Serving.  Read README.md ("How it works") first.
+#
+# Two targets share ONE deployment (same root_path), so the second deploy only ADDS endpoints:
+#   import : UC models + the import job          (steps 1-2)
+#   serve  : everything in `import` + endpoints  (step 4, after you set the model versions)
 bundle:
   name: hf_models
 
-python:
-  venv_path: .venv
-  resources:
-    - "resources:load_resources"   # resources/__init__.py: models + endpoints + job, generated from var.models
+include:
+  - resources/*.yml
 
 variables:
   catalog:
     description: Unity Catalog catalog that holds the registered models.
     default: perdomo_demos_catalog
   schema:
-    description: Unity Catalog schema that holds the registered models.
+    description: Unity Catalog schema that holds the registered models (must already exist).
     default: oss_models
   hf_secret_scope:
-    description: Optional Databricks secret scope with a Hugging Face token (needed only for gated/private models).
+    description: Optional secret scope holding a Hugging Face token (only for gated/private models).
     default: ""
   hf_secret_key:
-    description: Key inside hf_secret_scope holding the HF token.
+    description: Key inside hf_secret_scope that holds the HF token.
     default: hf_token
-  models:
-    description: >-
-      List of Hugging Face models to import. Fields (see README):
-      repo, name, task, mlflow_task, revision, workload_type, workload_size,
-      scale_to_zero, version. Endpoint is created only when `version` is set.
-    type: complex
-    default:
-      - repo: Qwen/Qwen2.5-0.5B-Instruct
-        name: qwen25_05b_instruct
-        task: text-generation
-        mlflow_task: llm/v1/chat
-        revision: ""            # optional: pin a commit/tag
-        workload_type: GPU_SMALL   # 1xT4 16GB (see sizing guide)
-        workload_size: Small
-        scale_to_zero: true
-        version: ""             # fill AFTER the import job ran (step 3 in README)
 
+  # The job loops over this list. One entry per model; `name` must match the registered model in
+  # resources/models.yml. (The endpoints are NOT generated from it - see resources/endpoints.yml.)
+  models:
+    description: JSON list of Hugging Face models the import job loops over (for_each).
+    default: |
+      [
+        {
+          "repo": "HuggingFaceTB/SmolLM2-360M-Instruct",
+          "name": "smollm2_360m_instruct",
+          "mlflow_task": "llm/v1/chat"
+        }
+      ]
+
+  # UC model version each endpoint serves. Unknown until the job has run -> step 3 in the README.
+  version_smollm2_360m_instruct:
+    description: Version of smollm2_360m_instruct to serve (see the job output / UC model page).
+    default: "4"
+
+# No `mode: development` on purpose: it would prefix UC model names with dev_<user>_.
+# No host/profile here: pass --profile on the CLI.
 targets:
-  dev:
+  import:
     default: true
-    # No `mode: development` on purpose: it would prefix UC model names with dev_<user>_
-    # and break the model names the job logs to. No host/profile: pass --profile on the CLI.
+    workspace:
+      root_path: ~/.bundle/${bundle.name}/dev   # same for both targets = one shared deployment state
+  serve:
+    workspace:
+      root_path: ~/.bundle/${bundle.name}/dev   # same for both targets = one shared deployment state
