@@ -10,11 +10,9 @@ include:
 
 variables:
   catalog:
-    description: Unity Catalog catalog that holds the registered models.
-    default: perdomo_demos_catalog
+    description: Unity Catalog catalog that holds the registered models (required; no default).
   schema:
-    description: Unity Catalog schema that holds the registered models (must already exist).
-    default: oss_models
+    description: Unity Catalog schema that holds the registered models (must already exist; required, no default).
   hf_secret_scope:
     description: Optional secret scope holding a Hugging Face token (only for gated/private models).
     default: ""
