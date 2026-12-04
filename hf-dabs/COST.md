@@ -28,8 +28,8 @@ Notes
 
 ## One-off import job (AI Runtime, A10)
 Billed as DBUs on the *Model Training* SKU per GPU-hour (per the AI Runtime pricing page FAQ). The $/GPU-hour for A10 was **not retrievable**
-from the page; a web search summary quoted ≈ $2.50/GPU-h (A10) — **unverified secondary source, confirm before relying on it**. The job needs
-roughly the download + log time (minutes for ≤8B models), so expect cents to a few dollars per run; it is not a 24/7 cost.
+from the page, so no dollar figure is given here; check the pricing page. The job only needs roughly the download + log time
+(about 1–2 minutes of execution for the 360M example, longer for bigger models); it is not a 24/7 cost.
 
 ## Provisioned throughput (Llama/Mistral/Qwen-style models)
 `get-model-optimization-info` reports 85 DBU/h (~$5.95/h @ $0.07, ~$4.3k/month 24/7) per 35,000 tokens/s chunk for SmolLM2-360M. Not used in

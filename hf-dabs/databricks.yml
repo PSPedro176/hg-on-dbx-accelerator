@@ -41,7 +41,6 @@ variables:
     description: Version of smollm2_360m_instruct to serve.
     default: "1"
 
-
 # No `mode: development` on purpose: it would prefix UC model names with dev_<user>_.
 # No host/profile here: pass --profile on the CLI.
 targets:

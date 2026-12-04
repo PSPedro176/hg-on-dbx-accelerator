@@ -17,14 +17,14 @@ COST.md                 what endpoints cost
 ```
  1. deploy                 ->  UC model (empty) + import job                     (declarative)
  2. run import_hf_models   ->  HF download -> new UC model VERSION                (A10 GPU job; prints {"<model>": "<version>"})
- 3. add the model's endpoint block + set its version_<name> variable             (resources/endpoints.yml, databricks.yml)
+ 3. uncomment the model's endpoint block + set its version_<name> variable        (resources/endpoints.yml, databricks.yml)
  4. deploy                 ->  adds the serving endpoint; existing ones untouched (declarative)
  5. query, then `config:stop` when done                                          (pay only while running)
 ```
 
 One target (`dev`), one deployment: **every `bundle deploy` applies everything declared**, so a deploy only ever adds/changes
 what you edited. An endpoint needs an existing model *version*, which only exists after the job ran — so a model's endpoint
-block is added to `resources/endpoints.yml` *after* step 2 (DABs cannot loop or create versions). Endpoint `entity_version`
+block ships **commented out** in `resources/endpoints.yml` so the first deploy succeeds on a clean workspace; you uncomment it *after* step 2 (DABs cannot loop or create versions). Endpoint `entity_version`
 is a variable: rolling a new version = set the variable + deploy. The job loops over the `models` variable inside the
 notebook (the first attempt with `for_each_task` failed on serverless GPU: "ForEach Tasks is not supported in Serverless GPU").
 
@@ -35,9 +35,10 @@ enabled (needed for `databricks_ai_v6` in jobs). Always pass your profile.
 ```bash
 cd hf-dabs
 databricks bundle validate -p <PROFILE>
-databricks bundle deploy   -p <PROFILE>                 # 1  models + job (the endpoint block for a new model is not there yet)
+databricks bundle deploy   -p <PROFILE>                 # 1  models + job (endpoint block still commented out)
 databricks bundle run import_hf_models -p <PROFILE>     # 2  notebook output: {"<catalog>.<schema>.<name>": "<version>"}
-#   3: set version_<name> in databricks.yml (or --var / BUNDLE_VAR_version_<name>=<N>)
+#   3: uncomment the endpoint block in resources/endpoints.yml (both `resources:` lines) and set version_<name>
+#      in databricks.yml (or --var / BUNDLE_VAR_version_<name>=<N>)
 databricks bundle deploy   -p <PROFILE>                 # 4  creates the endpoint (deploy returned once it was READY in our run)
 databricks serving-endpoints query hf-<name> -p <PROFILE> \
   --json '{"messages":[{"role":"user","content":"Hello"}],"max_tokens":64}'      # needs mlflow_task: llm/v1/chat
@@ -52,7 +53,7 @@ Do not `bundle destroy` unless you want to delete the models and all their versi
 1. `databricks.yml`: add an entry to the `models` JSON list (`repo`, `name`, `mlflow_task`) and a variable `version_<name>`.
 2. `resources/models.yml`: copy the one block, change key (`model_<name>`), `name`, `comment`.
 3. `bundle deploy`, then `bundle run import_hf_models` (steps 1–2). Existing endpoints are not touched.
-4. `resources/endpoints.yml`: copy the one block, change key, `name`, `entity_name`, version variable, `served_entities[0].name`,
+4. `resources/endpoints.yml`: uncomment the example block (or, for further models, copy an active one) and change key, `name`, `entity_name`, version variable, `served_entities[0].name`,
    `served_model_name`, size. Set `version_<name>` to the printed version.
 5. `bundle deploy` again (step 4). *Verified:* adding `SmolLM2-135M-Instruct` this way left the running/stopped
    `hf-smollm2_360m_instruct` endpoint unchanged (plan: 1 add, 0 delete; state stayed STOPPED).
@@ -78,8 +79,9 @@ Valid values (bundle schema, CLI 1.27): `GPU_1xA10`, `GPU_1xH100`, `GPU_8xH100`,
 `databricks api get /api/2.0/serving-endpoints/get-model-optimization-info/<catalog.schema.model>/<version>`; SmolLM2: 35000 tokens/s,
 85 DBU/h). In our test, PT for SmolLM2 was then rejected at deploy time ("Model is not eligible to deploy with advanced hardware
 and optimized throughput bands"), so we serve it on **CPU**, which the GPU check does not apply to.
-`scale_to_zero_enabled: true` makes an idle endpoint free (cold start of a few minutes)
-`src/import_models.py` only supports `text-generation` models (the pipeline task is hard-coded); embeddings etc. need a code change..
+`scale_to_zero_enabled: true` makes an idle endpoint free (cold start of a few minutes).
+
+`src/import_models.py` only supports `text-generation` models (the pipeline task is hard-coded); embeddings etc. need a code change.
 
 ## Gated / private models
 ```bash
