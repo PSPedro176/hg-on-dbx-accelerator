@@ -6,7 +6,7 @@ These notebooks deploy [`nvidia/Nemotron-3.5-Parse`](https://huggingface.co/nvid
 | Notebook | What it does | Compute |
 |---|---|---|
 | `01_deploy_nemotron_parse.py` | Installs a pinned vLLM 0.26 stack and the model's vLLM plugin, downloads the weights, runs vLLM locally on a rendered PDF page, logs the model to UC (`<catalog>.<schema>.nemotron_3_5_parse`) as a custom LLM (`task=llm/v1/chat`, vLLM entrypoint, `env_pack`), then creates or updates the endpoint. Use the `stage=verify` widget to stop before registering. | **Serverless GPU (AI Runtime), A10, environment Standard v6** |
-| `02_query_endpoint.py` | Stores a sample PDF and PNG in a UC Volume and queries the endpoint with SQL `ai_query` (`files => content`, which reports the custom-endpoint capability limitation without aborting, and a text-only `spark.sql` smoke test that asserts `ai_query` reaches the endpoint), REST (`requests`), and the MLflow deployments client. Optionally postprocesses the output to Markdown. | Any notebook compute (CPU OK; DBR 15.4+ or serverless for `ai_query`) |
+| `02_query_endpoint.py` | Stores a sample PDF and PNG in a UC Volume and queries the endpoint with SQL `ai_query` (`files => content`, which reports the custom-endpoint capability limitation without aborting, and a text-only `spark.sql` smoke test that asserts `ai_query` reaches the endpoint), REST (`requests`), the Databricks SDK (`w.api_client.do`), and the MLflow deployments client. Optionally postprocesses the output to Markdown. | Any notebook compute (CPU OK; DBR 15.4+ or serverless for `ai_query`) |
 | `03_endpoint_on_off.py` | Runs `status()`, `turn_off()` or `turn_on()` from the `action` widget through the endpoint `config:stop` and `config:start` REST routes. | Any |
 
 ## Deploy and run as a bundle
@@ -17,21 +17,26 @@ defaults to `turn_off`, so a successful run leaves the endpoint paused and not c
 
 ```bash
 cd template-notebook
-databricks bundle validate --strict -t dev --profile perdomo-ai
-databricks bundle deploy -t dev --profile perdomo-ai
-databricks bundle run nemotron_parse_workflow -t dev --profile perdomo-ai
+databricks bundle validate --strict -t dev --profile <profile>
+databricks bundle deploy -t dev --profile <profile>
+databricks bundle run nemotron_parse_workflow -t dev --profile <profile>
 ```
 
 Bundle variables set the job-parameter defaults in `databricks.yml`. Override them at deploy time with
 `--var`, or override a job parameter for one run with `--params`; for example:
 
 ```bash
-databricks bundle run nemotron_parse_workflow -t dev --profile perdomo-ai --params action=turn_on
+databricks bundle run nemotron_parse_workflow -t dev --profile <profile> --params action=turn_on
 ```
 
 Notebook `01` only *requests* the endpoint and ends, so the GPU task is not billed while the endpoint provisions. The endpoint
 often needs more than 10 minutes, so **the first attempt of task `02` is expected to fail fast** ("endpoint is not ready") and is
 retried automatically (`max_retries: 2`, 15 minutes apart). Task `03` then stops the endpoint.
+
+`stage=verify` (local vLLM check only, no registration) is meant for interactive notebook runs; don't set it on the job
+(it still runs the following tasks against the existing endpoint). Re-running `01` while the endpoint is mid-update can be
+rejected by Model Serving; wait until `config_update` is `NOT_UPDATING`. Task `03` runs even if `02` fails after all retries
+(`run_if: ALL_DONE`), so the endpoint is stopped either way; it also tolerates a missing, stopped or mid-update endpoint.
 
 Use `action=turn_off` again after testing. Do not run `bundle destroy` if you want to retain the endpoint and
 registered model.

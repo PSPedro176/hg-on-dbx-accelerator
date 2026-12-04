@@ -29,6 +29,7 @@ resources:
           default: ${var.action}
       tasks:
         - task_key: deploy_model
+          timeout_seconds: 5400  # 90 min cap on the GPU task
           environment_key: standard_v6
           compute:
             hardware_accelerator: GPU_1xA10
@@ -65,6 +66,8 @@ resources:
         - task_key: endpoint_on_off
           depends_on:
             - task_key: query_endpoint
+          # Cost safety: stop the endpoint even if 02 exhausts its retries.
+          run_if: ALL_DONE
           notebook_task:
             notebook_path: ../03_endpoint_on_off.py
             base_parameters:

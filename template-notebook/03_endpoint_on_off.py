@@ -35,6 +35,9 @@ w = WorkspaceClient()
 API = f"/api/2.0/serving-endpoints/{ENDPOINT_NAME}"
 
 
+from databricks.sdk.errors import NotFound
+
+
 def status() -> dict:
     """Raw endpoint state, e.g. {'ready': 'READY', 'config_update': 'NOT_UPDATING'}. Raw JSON avoids SDK enum gaps for 'stopped'."""
     return w.api_client.do("GET", API).get("state", {})
@@ -54,7 +57,18 @@ def _wait(predicate, timeout_min=45):
 
 
 def turn_off(wait=True):
-    """Stop the endpoint: shuts down its GPU compute (no GPU spend); queries return 400 until turn_on()."""
+    """Stop the endpoint: shuts down its GPU compute (no GPU spend); queries return 400 until turn_on().
+    Safe to call when the endpoint is missing (nothing to stop), already stopped, or mid-update (waits for the update first)."""
+    try:
+        s = status()
+    except NotFound:
+        print(f"Endpoint {ENDPOINT_NAME} does not exist; nothing to stop.")
+        return {}
+    if s.get("config_update") == "IN_PROGRESS":  # a stop is rejected during an update: let it finish first
+        s = _wait(lambda s: s.get("config_update") != "IN_PROGRESS")
+    if s.get("ready") != "READY":
+        print(f"Endpoint already not serving: {s}")
+        return s
     w.api_client.do("POST", f"{API}/config:stop")
     # Done = not READY and no update in flight. _wait raises on UPDATE_FAILED first.
     return _wait(lambda s: s.get("ready") != "READY" and s.get("config_update") == "NOT_UPDATING") if wait else status()
