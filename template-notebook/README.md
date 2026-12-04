@@ -6,12 +6,45 @@ These notebooks deploy [`nvidia/Nemotron-3.5-Parse`](https://huggingface.co/nvid
 | Notebook | What it does | Compute |
 |---|---|---|
 | `01_deploy_nemotron_parse.py` | Installs a pinned vLLM 0.26 stack and the model's vLLM plugin, downloads the weights, runs vLLM locally on a rendered PDF page, logs the model to UC (`<catalog>.<schema>.nemotron_3_5_parse`) as a custom LLM (`task=llm/v1/chat`, vLLM entrypoint, `env_pack`), then creates or updates the endpoint. Use the `stage=verify` widget to stop before registering. | **Serverless GPU (AI Runtime), A10, environment Standard v6** |
-| `02_query_endpoint.py` | Stores a sample PDF and PNG in a UC Volume and queries the endpoint with SQL `ai_query` (`files => content`, which reports the custom-endpoint capability limitation without aborting, and `spark.sql` with an explicit request struct plus `returnType`), REST (`requests`), and the MLflow deployments client. Optionally postprocesses the output to Markdown. | Any notebook compute (CPU OK; DBR 15.4+ or serverless for `ai_query`) |
+| `02_query_endpoint.py` | Stores a sample PDF and PNG in a UC Volume and queries the endpoint with SQL `ai_query` (`files => content`, which reports the custom-endpoint capability limitation without aborting, and a text-only `spark.sql` smoke test that asserts `ai_query` reaches the endpoint), REST (`requests`), and the MLflow deployments client. Optionally postprocesses the output to Markdown. | Any notebook compute (CPU OK; DBR 15.4+ or serverless for `ai_query`) |
 | `03_endpoint_on_off.py` | Runs `status()`, `turn_off()` or `turn_on()` from the `action` widget through the endpoint `config:stop` and `config:start` REST routes. | Any |
+
+## Deploy and run as a bundle
+
+The bundle creates one Lakeflow Job with three sequential tasks: deploy/update the model and endpoint on a
+`GPU_1xA10` AI Runtime notebook, query it on serverless CPU, then stop it on serverless CPU. The final action
+defaults to `turn_off`, so a successful run leaves the endpoint paused and not consuming GPU compute.
+
+```bash
+cd template-notebook
+databricks bundle validate --strict -t dev --profile perdomo-ai
+databricks bundle deploy -t dev --profile perdomo-ai
+databricks bundle run nemotron_parse_workflow -t dev --profile perdomo-ai
+```
+
+Bundle variables set the job-parameter defaults in `databricks.yml`. Override them at deploy time with
+`--var`, or override a job parameter for one run with `--params`; for example:
+
+```bash
+databricks bundle run nemotron_parse_workflow -t dev --profile perdomo-ai --params action=turn_on
+```
+
+Notebook `01` only *requests* the endpoint and ends, so the GPU task is not billed while the endpoint provisions. The endpoint
+often needs more than 10 minutes, so **the first attempt of task `02` is expected to fail fast** ("endpoint is not ready") and is
+retried automatically (`max_retries: 2`, 15 minutes apart). Task `03` then stops the endpoint.
+
+Use `action=turn_off` again after testing. Do not run `bundle destroy` if you want to retain the endpoint and
+registered model.
+
+## Cost
+See [COST.md](COST.md) for GPU endpoint cost, scale-to-zero vs stop, and AI Runtime billing. Official pricing:
+[Model Serving](https://www.databricks.com/product/pricing/model-serving) and
+[AI Runtime / serverless GPU](https://www.databricks.com/product/pricing/ai-runtime). A running GPU endpoint bills until it is
+stopped (`03`) or, with scale-to-zero, idle for 30 minutes; AI Runtime bills only while the `01` notebook runs.
 
 ## Prerequisites
 - The workspace has **AI Runtime / Serverless GPU** and the **Custom LLM Serving** preview turned on (AWS/Azure US regions; GCP isn't supported).
-- You can create models in `perdomo_demos_catalog.oss_models` (default widgets) and create a Volume there for `02`.
+- You can create models in the bundle variables `catalog`/`schema` (defaults set in `databricks.yml`; override with `--var catalog=... --var schema=...`) and create a Volume there for `02`.
 - The notebook can reach `huggingface.co` to download weights. No HF token is needed because the model is not gated.
 - MLflow ≥ 3.12 and databricks-sdk ≥ 0.102 (`01` installs both). You have to log the model from a GPU AI Runtime notebook, because a CPU log packs CPU wheels.
 
@@ -26,7 +59,7 @@ These notebooks deploy [`nvidia/Nemotron-3.5-Parse`](https://huggingface.co/nvid
   `</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>`. Render PDFs to PNG first (150 dpi).
 - **Output:** text with class and bbox tokens, convertible with `nemotron_parse.postprocess_document`. The tested endpoint retained these markers with either `skip_special_tokens` value.
 - The model needs `trust_remote_code`. Its versions come from the model's `pyproject.toml`/`Dockerfile`: `transformers>=5.14.1,<5.20` and vLLM 0.26, which is why `01` uses Standard v6 instead of AI v6.
-- SQL `ai_query(files => content)` requires an endpoint that advertises the `image_input` capability. This custom LLM endpoint does not, so use the explicit OpenAI request struct in option 2 for SQL multimodal calls.
-- With `ai_query(..., failOnError => false)`, the tested runtime returns `STRUCT<result: STRING, errorMessage: STRING>` for this custom endpoint. Option 2 parses the successful JSON in `result` with `from_json`.
+- SQL `ai_query(files => content)` requires an endpoint that advertises the `image_input` capability. This custom LLM endpoint does not, and SQL cannot send an image otherwise: a custom endpoint accepts only a STRING request (sent as message text, so a base64 JSON body overflows the 16K context; struct requests are rejected). Use REST or MLflow for image parsing; option 2 is a text-only smoke test.
+- With `ai_query(..., failOnError => false)`, the tested runtime returns `STRUCT<result: STRING, errorMessage: STRING>` for this custom endpoint. Option 2 asserts `errorMessage IS NULL` and a non-empty `result`.
 - The OpenAI-compatible request limit is `max_tokens`. Request-level `max_new_tokens` is ignored by vLLM's chat schema; the `max_new_tokens` value in `--override-generation-config` remains the server-side default when `max_tokens` is omitted.
 - `top_k`, `repetition_penalty` and `skip_special_tokens` reach vLLM (invalid types/values are rejected by the server). For this model, the bbox/class markers remain in the output with either `skip_special_tokens=true` or `false`, so they are not removed as tokenizer special tokens.

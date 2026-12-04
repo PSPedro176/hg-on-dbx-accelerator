@@ -1,0 +1,76 @@
+resources:
+  jobs:
+    nemotron_parse_workflow:
+      name: nemotron-parse-workflow
+      performance_target: STANDARD
+      max_concurrent_runs: 1
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: ${var.schema}
+        - name: model_name
+          default: ${var.model_name}
+        - name: endpoint_name
+          default: ${var.endpoint_name}
+        - name: hf_repo_id
+          default: ${var.hf_repo_id}
+        - name: served_model_name
+          default: ${var.served_model_name}
+        - name: volume
+          default: ${var.volume}
+        - name: task_prompt
+          default: ${var.task_prompt}
+        - name: scale_to_zero
+          default: ${var.scale_to_zero}
+        - name: stage
+          default: ${var.stage}
+        - name: action
+          default: ${var.action}
+      tasks:
+        - task_key: deploy_model
+          environment_key: standard_v6
+          compute:
+            hardware_accelerator: GPU_1xA10
+          notebook_task:
+            notebook_path: ../01_deploy_nemotron_parse.py
+            base_parameters:
+              uc_catalog: "{{job.parameters.catalog}}"
+              uc_schema: "{{job.parameters.schema}}"
+              uc_model: "{{job.parameters.model_name}}"
+              endpoint_name: "{{job.parameters.endpoint_name}}"
+              hf_repo_id: "{{job.parameters.hf_repo_id}}"
+              served_model_name: "{{job.parameters.served_model_name}}"
+              task_prompt: "{{job.parameters.task_prompt}}"
+              scale_to_zero: "{{job.parameters.scale_to_zero}}"
+              stage: "{{job.parameters.stage}}"
+        - task_key: query_endpoint
+          depends_on:
+            - task_key: deploy_model
+          # 01 only *requests* the endpoint and ends (no idle GPU), so the first attempt usually fails fast because the
+          # endpoint is not READY yet. Retry twice, 15 minutes apart, to give it time to come up.
+          max_retries: 2
+          min_retry_interval_millis: 900000
+          retry_on_timeout: false
+          notebook_task:
+            notebook_path: ../02_query_endpoint.py
+            base_parameters:
+              uc_catalog: "{{job.parameters.catalog}}"
+              uc_schema: "{{job.parameters.schema}}"
+              volume: "{{job.parameters.volume}}"
+              endpoint_name: "{{job.parameters.endpoint_name}}"
+              hf_repo_id: "{{job.parameters.hf_repo_id}}"
+              task_prompt: "{{job.parameters.task_prompt}}"
+              page_path: "/Volumes/{{job.parameters.catalog}}/{{job.parameters.schema}}/{{job.parameters.volume}}/sample_page.png"
+        - task_key: endpoint_on_off
+          depends_on:
+            - task_key: query_endpoint
+          notebook_task:
+            notebook_path: ../03_endpoint_on_off.py
+            base_parameters:
+              endpoint_name: "{{job.parameters.endpoint_name}}"
+              action: "{{job.parameters.action}}"
+      environments:
+        - environment_key: standard_v6
+          spec:
+            environment_version: "6"

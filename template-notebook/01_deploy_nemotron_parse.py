@@ -8,7 +8,7 @@
 # MAGIC ([docs](https://docs.databricks.com/aws/en/machine-learning/model-serving/serve-custom-llms#starter-notebooks)).
 # MAGIC
 # MAGIC **Steps:** check env → install pinned vLLM stack → download weights → run vLLM locally and parse a test page →
-# MAGIC log + register to Unity Catalog → create/update the endpoint → query it.
+# MAGIC log + register to Unity Catalog → request the endpoint create/update (no waiting).
 # MAGIC
 # MAGIC **Compute:** Serverless GPU (AI Runtime) with an **A10**, environment **Standard v6**.
 # MAGIC
@@ -29,12 +29,15 @@
 
 # COMMAND ----------
 
-dbutils.widgets.text("uc_catalog", "perdomo_demos_catalog", "1. Catalog")
-dbutils.widgets.text("uc_schema", "oss_models", "2. Schema")
+dbutils.widgets.text("uc_catalog", "", "1. Catalog")
+dbutils.widgets.text("uc_schema", "", "2. Schema")
 dbutils.widgets.text("uc_model", "nemotron_3_5_parse", "3. Model name")
 dbutils.widgets.text("endpoint_name", "nemotron-3-5-parse", "4. Endpoint name")
-dbutils.widgets.dropdown("scale_to_zero", "true", ["true", "false"], "5. Scale to zero")
-dbutils.widgets.dropdown("stage", "deploy", ["deploy", "verify"], "6. Stage")
+dbutils.widgets.text("hf_repo_id", "nvidia/Nemotron-3.5-Parse", "5. Hugging Face repo")
+dbutils.widgets.text("served_model_name", "nemotron-parse", "6. Served model name")
+dbutils.widgets.text("task_prompt", "</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>", "7. Task prompt")
+dbutils.widgets.dropdown("scale_to_zero", "true", ["true", "false"], "8. Scale to zero")
+dbutils.widgets.dropdown("stage", "deploy", ["deploy", "verify"], "9. Stage")
 
 # COMMAND ----------
 
@@ -80,11 +83,11 @@ if dbutils.widgets.get("stage") == "deploy":
 
 from databricks.sdk.service.serving import ServingModelWorkloadType
 
-MODEL_REPO_ID = "nvidia/Nemotron-3.5-Parse"
+MODEL_REPO_ID = dbutils.widgets.get("hf_repo_id").strip()
 WORK_DIR = "/tmp/nemotron_parse"   # local disk: /Workspace rejects multi-GB files
 MODEL_DIR = "parse35"              # weights folder; also the --model path inside the endpoint's artifacts folder
-SERVED_MODEL_NAME = "nemotron-parse"
-TASK_PROMPT = "</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>"
+SERVED_MODEL_NAME = dbutils.widgets.get("served_model_name").strip()
+TASK_PROMPT = dbutils.widgets.get("task_prompt")
 
 
 def vllm_command(port):
@@ -238,9 +241,7 @@ print(UC_MODEL_NAME, "version", version)
 
 # COMMAND ----------
 
-from datetime import timedelta
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.errors import DatabricksError
 from databricks.sdk.service.serving import EndpointCoreConfigInput, ServedEntityInput
 
 w = WorkspaceClient()
@@ -251,31 +252,16 @@ served_entities = [ServedEntityInput(
     workload_size="Small",
     scale_to_zero_enabled=SCALE_TO_ZERO,
 )]
-print(f"Follow progress at {w.config.host}/ml/endpoints/{ENDPOINT_NAME}")
+# Only request the create/update and return: provisioning takes 10+ minutes and this GPU notebook must not idle (and bill) meanwhile.
+# Do not call .result() / use the *_and_wait variants. `02_query_endpoint.py` queries the endpoint once it is READY.
 if ENDPOINT_NAME in [e.name for e in w.serving_endpoints.list()]:
-    w.serving_endpoints.update_config_and_wait(name=ENDPOINT_NAME, served_entities=served_entities,
-                                               timeout=timedelta(minutes=45))
+    w.serving_endpoints.update_config(name=ENDPOINT_NAME, served_entities=served_entities)
 else:
-    w.serving_endpoints.create_and_wait(name=ENDPOINT_NAME,
-                                        config=EndpointCoreConfigInput(name=ENDPOINT_NAME, served_entities=served_entities),
-                                        timeout=timedelta(minutes=45))
-
-# COMMAND ----------
-
-# A new endpoint can need a few minutes after READY before it accepts requests.
-deadline = time.time() + 10 * 60
-while True:
-    try:
-        reply = w.api_client.do("POST", f"/serving-endpoints/{ENDPOINT_NAME}/invocations",
-                                body=parse_request(PAGE_PNG))
-        break
-    except DatabricksError:
-        if time.time() > deadline:
-            raise
-        time.sleep(15)
-print(reply["choices"][0]["message"]["content"][:2000])
+    w.serving_endpoints.create(name=ENDPOINT_NAME,
+                               config=EndpointCoreConfigInput(name=ENDPOINT_NAME, served_entities=served_entities))
+print(f"Endpoint creation/update requested. Follow progress at {w.config.host}/ml/endpoints/{ENDPOINT_NAME}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC Next: `02_query_endpoint.py` (SQL `ai_query`, REST, MLflow deployments) and `03_endpoint_on_off.py` (stop/start to avoid spend).
+# MAGIC Next: `02_query_endpoint.py` (SQL `ai_query`, REST, SDK, MLflow deployments; run it once the endpoint is READY) and `03_endpoint_on_off.py` (stop/start to avoid spend).
